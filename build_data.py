@@ -13,10 +13,18 @@ Inputs
                              China's 31 mainland units. Get it with:
                                curl -LO https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_50m_admin_1_states_provinces.geojson
   china_table.py             China's 34 units: names, pinyin, capitals, 2020 census population.
-Requires Python 3.10+ and shapely 2 (pip install shapely).
+  ne_10m_admin_1_states_provinces.geojson
+                             Natural Earth 1:10m admin-1 (public domain, 40 MB), for Japan's 47
+                             prefectures. Get it with:
+                               curl -LO https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_admin_1_states_provinces.geojson
+  japan_table.py             Japan's 47 prefectures: names, kana, rōmaji, capitals, 2020 census population.
+Requires Python 3.10+ and shapely 2.1+ (pip install shapely).
 
 Usage
-  python3 build_data.py path/to/world-atlas/package path/to/ne_50m_admin_1_states_provinces.geojson
+  python3 build_data.py path/to/world-atlas/package path/to/ne_50m_admin_1_states_provinces.geojson \
+      path/to/ne_10m_admin_1_states_provinces.geojson [path/to/index.html]
+  The data is written into index.html next to this script, or into the HTML file given as the fourth
+  argument (or in the environment variable MAP_OUT).
 
 What it does
   1. Regions and provinces follow the statistics table of the Atlat Địa lí Việt Nam ("Hành chính"
@@ -31,15 +39,17 @@ What it does
      31 mainland units from the admin-1 layer, Hong Kong, Macau and Taiwan from the country layer.
      Along the Vietnamese border they are trimmed and stretched to meet the app's own Vietnam.
      Their published areas (china_table.py) are checked against the drawn shapes.
-  5. The map is one circle: the smallest that holds Vietnam (with its islands) and China, with a
+  4b. Japan's 47 prefectures (japan_table.py) get their shapes from Natural Earth 1:10m admin-1,
+     simplified as one coverage so that neighbouring prefectures keep identical shared edges.
+  5. The map is one circle: the smallest that holds Vietnam (with its islands), China and Japan, with a
      little room, plus the band where the app's mist thickens. The other countries inside it are
      drawn as grey shapes only, each with its capital and sometimes one more city. Beyond the circle
      the app shows only fog, so nothing beyond it is drawn.
-  6. Every province of Vietnam and unit of China gets one of eight jade tones (used when its country
-     is not the one being learned) so that no two neighbours share one, and China gets an even
-     five-colouring in the Atlat colours for when it is.
+  6. Every province of Vietnam and unit of China and Japan gets one of eight jade tones (used when its
+     country is not the one being learned) so that no two neighbours share one, and China and Japan
+     each get an even five-colouring in the Atlat colours for when they are.
 """
-import json, math, re, sys
+import json, math, os, re, sys
 from pathlib import Path
 
 import shapely
@@ -47,10 +57,11 @@ from shapely.geometry import LineString, MultiLineString, MultiPolygon, Point, P
 from shapely.ops import polylabel, unary_union
 
 import china_table
+import japan_table
 
 ROOT = Path(__file__).resolve().parent
 BASE = ROOT / 'vietnam63-base.json'
-INDEX = ROOT / 'index.html'
+INDEX = ROOT / 'index.html'                # or the fourth argument, or $MAP_OUT
 
 # ---------------------------------------------------------------- projections
 B = json.loads(BASE.read_text(encoding='utf-8'))
@@ -325,11 +336,13 @@ def segments(rings):
             if a != b: keys.add((a, b) if a < b else (b, a))
     return keys
 
-def colouring(nodes, nb, k, balanced=True):
+def colouring(nodes, nb, k, balanced=True, fixed=None):
     """Give each node one of k colours so that no two neighbours share one. Balanced: the least-used
-    free colour, so every colour appears about equally. Backtracks if the greedy pass gets stuck."""
+    free colour, so every colour appears about equally. Backtracks if the greedy pass gets stuck.
+    fixed: colours already given to other nodes, which count as used and as taken by neighbours."""
     order = sorted(nodes, key=lambda c: (-len(nb[c]), str(c)))
-    col, used = {}, [0] * k
+    col, used = dict(fixed or {}), [0] * k
+    for x in (fixed or {}).values(): used[x] += 1
     def go(i):
         if i == len(order): return True
         c = order[i]
@@ -340,7 +353,7 @@ def colouring(nodes, nb, k, balanced=True):
             used[x] -= 1; del col[c]
         return False
     assert go(0)
-    return col
+    return {c: col[c] for c in nodes}
 
 def build_china(admin1_path, countries, vn_app, gaps, cores):
     geoms = china_geoms(admin1_path, countries)
@@ -415,6 +428,109 @@ def build_china(admin1_path, countries, vn_app, gaps, cores):
         'bbox': bbox(allb), 'mainland_bbox': bbox(mainb),
     }, geoms, taken
 
+# ---------------------------------------------------------------- Japan's 47 prefectures
+# Natural Earth puts the Amami Islands (Kagoshima) in Okinawa: polygons of JP-47 whose
+# representative point lies in this box go back to JP-46.
+AMAMI_BOX = (128.3, 27.0, 130.1, 28.6)            # lon0, lat0, lon1, lat1
+JP_EAST_LIMIT = 150.0                              # Tokyo's Minamitorishima (154°E) lies beyond the map
+# Islets under 1 km² are dropped, except in these boxes: the Bonin (Ogasawara) and Volcano (Iwo)
+# Islands, and the Senkaku Islands, kept as Natural Earth draws them.
+JP_KEEP_ISLETS = [(140.5, 24.0, 142.6, 27.9), (123.3, 25.6, 124.7, 26.0)]
+JP_SIMPLIFY = 1.2                                  # world units, coverage simplification
+JP_AREA_WARN = 0.05                                # report drawn areas more than 5% off
+
+def japan_geoms(admin10_path):
+    """Each prefecture's shape in world units, from Natural Earth 1:10m admin-1, simplified as one
+    coverage so that neighbouring prefectures keep identical shared edges."""
+    G = json.loads(Path(admin10_path).read_text(encoding='utf-8'))
+    ll = {c: [] for c in japan_table.NE_ISO.values()}
+    moved = 0
+    for f in G['features']:
+        pr = f['properties']
+        if pr.get('adm0_a3') != 'JPN': continue
+        code = japan_table.NE_ISO[pr['iso_3166_2']]
+        g = f['geometry']
+        for rings in (g['coordinates'] if g['type'] == 'MultiPolygon' else [g['coordinates']]):
+            if len(rings[0]) < 4: continue
+            q = Polygon(rings[0], [h for h in rings[1:] if len(h) >= 4]).buffer(0)
+            for part in getattr(q, 'geoms', [q]):
+                rp = part.representative_point()
+                if code == '13' and rp.x > JP_EAST_LIMIT: continue
+                c = code
+                if code == '47' and AMAMI_BOX[0] <= rp.x <= AMAMI_BOX[2] and AMAMI_BOX[1] <= rp.y <= AMAMI_BOX[3]:
+                    c = '46'; moved += 1
+                ll[c].append(part)
+    missing = [c for c, v in ll.items() if not v]
+    assert not missing, missing
+    keep = lambda p: any(x0 <= p.representative_point().x <= x1 and y0 <= p.representative_point().y <= y1 for x0, y0, x1, y1 in JP_KEEP_ISLETS)
+    to_world = lambda p: Polygon([proj(*xy) for xy in p.exterior.coords], [[proj(*xy) for xy in h.coords] for h in p.interiors]).buffer(0)
+    codes = sorted(ll)
+    raw, dropped = {}, 0
+    for c in codes:
+        parts = []
+        for p in ll[c]:
+            w = to_world(p)
+            if w.area * KU * KU < 1.0 and not keep(p): dropped += 1; continue
+            parts.append(w)
+        raw[c] = unary_union(parts)
+    east = max(x for c in codes for p in ll[c] for x, _ in p.exterior.coords)
+    print(f'Japan: Amami fix moved {moved} polygons from Okinawa to Kagoshima; dropped {dropped} islets under 1 km²; easternmost point kept {east:.2f}°E')
+    print(f'Japan: Natural Earth coverage valid: {bool(shapely.coverage_is_valid(shapely.make_valid(list(raw.values()))))}')
+    simp = shapely.coverage_simplify([raw[c] for c in codes], JP_SIMPLIFY)
+    return {c: g.buffer(0) if not g.is_valid else g for c, g in zip(codes, simp)}, raw
+
+def build_japan(admin10_path):
+    geoms, raw = japan_geoms(admin10_path)
+    units = japan_table.check()
+    for u in units:
+        g = geoms[u['c']]
+        drawn = g.area * KU * KU
+        if abs(drawn / u['area'] - 1) > JP_AREA_WARN: print(f"  {u['en']}: drawn {drawn:,.0f} km², published {u['area']:,} km²")
+        u['d'] = encode([r for poly in to_polys(g) for r in poly])
+        rings = parse_rings(u['d'])
+        main = max(rings, key=ring_area)
+        u['box'] = bbox(main)
+        poly = max((Polygon(q[0], q[1:]) for q in to_polys(g)), key=lambda q: q.area)
+        pt = polylabel(poly, tolerance=1.0)
+        u['lab'] = [round(pt.x), round(pt.y)]
+        u['sz'] = round(2 * poly.boundary.distance(pt), 1)
+        u['capXY'] = P(u['capLL'][1], u['capLL'][0]) if u['capLL'] else None
+        del u['capLL']
+        if 'seat' in u: u['seat']['xy'] = P(japan_table.TOKYO_SEAT['lon'], japan_table.TOKYO_SEAT['lat'])
+    # Neighbours share at least one edge on land; nothing is added across the sea.
+    segs = {u['c']: segments(parse_rings(u['d'])) for u in units}
+    codes = [u['c'] for u in units]
+    nb = {c: set() for c in codes}
+    for i, a in enumerate(codes):
+        for b in codes[i + 1:]:
+            if segs[a] & segs[b]: nb[a].add(b); nb[b].add(a)
+    col = colouring(codes, nb, 5)
+    by = {u['c']: u for u in units}
+    for u in units:
+        u['nb'] = sorted(nb[u['c']], key=lambda c: by[c]['stt'])
+        u['col'] = col[u['c']]
+    shared = set.union(*[segs[a] & segs[b] for a in codes for b in codes if a < b])
+    outline_geom = unary_union([geoms[c] for c in codes]).buffer(0)
+    outline_lines = outline_geom.boundary
+    loose = sum(1 for c in codes for (a, b) in segs[c] - shared if LineString([a, b]).distance(outline_lines) > 0.6)
+    print(f'Japan: {sum(len(segs[c]) for c in codes):,} edges, {len(shared):,} shared by two units, {loose} inner edges without a twin')
+    alone = [by[c]['en'] for c in codes if not nb[c]]
+    print(f'Japan: no land neighbour: {", ".join(alone) or "none"}')
+    regions = [dict(r) for r in japan_table.REGIONS]
+    for i, r in enumerate(regions):
+        us = [u for u in units if u['r'] == i]
+        r['pop'] = sum(u['pop'] for u in us)
+        r['area'] = round(sum(u['area'] for u in us), 2)
+        x0 = min(u['box'][0] for u in us); y0 = min(u['box'][1] for u in us)
+        x1 = max(u['box'][0] + u['box'][2] for u in us); y1 = max(u['box'][1] + u['box'][3] for u in us)
+        r['bbox'] = [x0, y0, x1 - x0, y1 - y0]
+    allb = [p for u in units for r in parse_rings(u['d']) for p in r]
+    return {
+        'regions': regions, 'units': units, 'area': round(sum(u['area'] for u in units), 2),
+        'outline': encode([r for poly in to_polys(outline_geom) for r in poly]), 'outline2': '',
+        'bbox': bbox(allb),
+    }, geoms
+
 # ---------------------------------------------------------------- the other countries: shape and one or two cities
 # Natural Earth names -> the names shown, for the countries near enough to be seen.
 COUNTRY_NAMES = {
@@ -438,7 +554,6 @@ CITIES = [
     ('Medan', 3.5952, 98.6722), ('Pontianak', -0.0263, 109.3425),
     ('Ulaanbaatar', 47.8864, 106.9057),
     ('Pyongyang', 39.0392, 125.7625), ('Seoul', 37.5665, 126.9780), ('Busan', 35.1796, 129.0756),
-    ('Tokyo', 35.6762, 139.6503), ('Fukuoka', 33.5904, 130.4017),
     ('Vladivostok', 43.1155, 131.8855), ('Irkutsk', 52.2870, 104.3050),
     ('Astana', 51.1694, 71.4491), ('Almaty', 43.2220, 76.8512),
     ('Bishkek', 42.8746, 74.5698), ('Dushanbe', 38.5598, 68.7870), ('Tashkent', 41.2995, 69.2401),
@@ -449,7 +564,7 @@ CITIES = [
 ]
 
 # ---------------------------------------------------------------- main build
-def main(world_atlas_dir, admin1_path):
+def main(world_atlas_dir, admin1_path, admin10_path, out_path=None):
     check_table()
     D = json.loads(BASE.read_text(encoding='utf-8'))
     BY = {p['c']: p for p in D['provinces']}
@@ -526,7 +641,10 @@ def main(world_atlas_dir, admin1_path):
     countries, arcs = topo_decode(Path(world_atlas_dir) / 'countries-50m.json')
     by_id = {c['id']: c for c in countries}
     vn_app = unary_union([Polygon(r).buffer(0) for p in D['provinces'] for r in parse_rings(p['d']) if len(r) >= 3])
-    core = unary_union([vn_app, by_id['156']['geom'], by_id['158']['geom']])
+    # Japan's prefectures first: they are part of the circle's core.
+    D['japan'], jgeoms = build_japan(admin10_path)
+    jp_app = unary_union(list(jgeoms.values()))
+    core = unary_union([vn_app, by_id['156']['geom'], by_id['158']['geom'], jp_app])
     circle = shapely.minimum_bounding_circle(core).centroid
     cr = shapely.minimum_bounding_radius(core) + ROOM_KM / KU
     print(f'circle: centre {m_ll_of_world(circle.x, circle.y)}, radius {cr * KU:,.0f} km')
@@ -551,11 +669,13 @@ def main(world_atlas_dir, admin1_path):
     # 4b. China's 34 units.
     D['china'], cgeoms, taken = build_china(admin1_path, countries, vn_app, gaps, cores)
     china_ids = {'156', *china_table.NE_COUNTRY.values()}
+    japan_ids = {'392'}
+    D['japan'] = D.pop('japan')                          # after China in the data
 
     # 4c. The other countries, as shapes. Slivers along Vietnam's border go to the nearest one.
-    unnamed = sorted(c['name'] for c in others if c['id'] not in china_ids and c['name'] not in COUNTRY_NAMES)
+    unnamed = sorted(c['name'] for c in others if c['id'] not in china_ids | japan_ids and c['name'] not in COUNTRY_NAMES)
     if unnamed: print('not drawn (no name in COUNTRY_NAMES):', ', '.join(unnamed))
-    shown = [c for c in others if c['id'] not in china_ids and c['name'] in COUNTRY_NAMES]
+    shown = [c for c in others if c['id'] not in china_ids | japan_ids and c['name'] in COUNTRY_NAMES]
     clipped = {c['id']: c['geom'].intersection(vis) for c in shown}
     for q in (getattr(gaps, 'geoms', [gaps]) if not gaps.is_empty else []):
         if any(q.equals(x) for x in taken): continue
@@ -569,12 +689,18 @@ def main(world_atlas_dir, admin1_path):
         polys = to_polys(g.simplify(tol, preserve_topology=True), min_area=min_area)
         if not polys: continue
         out_countries.append({'n': COUNTRY_NAMES[c['name']], 'id': c['id'], 'd': encode([r for poly in polys for r in poly]), 'geom': g})
+    # Guard: no grey country may lie over the drawn Japan (Russia's Kurils lie just off Hokkaido).
+    for c in out_countries:
+        drawn = unary_union([Polygon(r).buffer(0) for r in parse_rings(c['d']) if len(r) >= 3])
+        ov = drawn.intersection(jp_app).area * KU * KU
+        if ov > 0.5: print(f"  overlap: {c['n']} covers {ov:,.1f} km² of the drawn Japan")
+        assert ov < 5, c['n']
     # International borders between the neighbours (arcs shared by two countries other than
     # Vietnam and China, whose own outlines the app draws).
     users = {}
     for ci, c in enumerate(countries):
         for a in set(c['arcs']): users.setdefault(a, set()).add(ci)
-    skip = {countries.index(vn_ne)} | {i for i, c in enumerate(countries) if c['id'] in china_ids}
+    skip = {countries.index(vn_ne)} | {i for i, c in enumerate(countries) if c['id'] in china_ids | japan_ids}
     border_lines = []
     for a, us in users.items():
         if len(us) >= 2 and not (us & skip) and any(countries[u] in others for u in us):
@@ -586,23 +712,31 @@ def main(world_atlas_dir, admin1_path):
     nodes, geo = [], {}
     for p in D['provinces']: nodes.append(('v', p['c'])); geo[('v', p['c'])] = unary_union([Polygon(r).buffer(0) for r in parse_rings(p['d']) if len(r) >= 3])
     for u in D['china']['units']: nodes.append(('c', u['c'])); geo[('c', u['c'])] = cgeoms[u['c']]
+    for u in D['japan']['units']: nodes.append(('j', u['c'])); geo[('j', u['c'])] = jgeoms[u['c']]
     nbj = {n: set() for n in nodes}
     for p in D['provinces']:
         for q in p['nb']: nbj[('v', p['c'])].add(('v', q))
     for u in D['china']['units']:
         for q in u['nb']: nbj[('c', u['c'])].add(('c', q))
+    for u in D['japan']['units']:
+        for q in u['nb']: nbj[('j', u['c'])].add(('j', q))
     simp = {n: geo[n].simplify(2) for n in nodes}
     grown = {n: simp[n].buffer(3) for n in nodes}
     bb = {n: grown[n].bounds for n in nodes}
     for i, a in enumerate(nodes):
         for b in nodes[i + 1:]:
-            if a[0] == b[0] and a[0] in 'vc': continue          # already known from the tables
+            if a[0] == b[0] and a[0] in 'vcj': continue         # already known from the tables
             A, Q = bb[a], bb[b]
             if A[2] < Q[0] or Q[2] < A[0] or A[3] < Q[1] or Q[3] < A[1]: continue
             if grown[a].intersects(simp[b]): nbj[a].add(b); nbj[b].add(a)
-    jade = colouring(nodes, nbj, 8)
+    # Vietnam and China keep the tones they had before Japan was added; Japan's units then take the
+    # least-used tones, never one of a neighbour's.
+    first = [n for n in nodes if n[0] in 'vc']
+    jade = colouring(first, {n: {m for m in nbj[n] if m[0] in 'vc'} for n in first}, 8)
+    jade.update(colouring([n for n in nodes if n[0] == 'j'], nbj, 8, fixed=jade))
     for p in D['provinces']: p['jade'] = jade[('v', p['c'])]
     for u in D['china']['units']: u['jade'] = jade[('c', u['c'])]
+    for u in D['japan']['units']: u['jade'] = jade[('j', u['c'])]
     for c in out_countries: del c['geom'], c['id']
 
     # 6. Labels and decoration. Everything outside Vietnam uses standard English names; the sea
@@ -615,7 +749,7 @@ def main(world_atlas_dir, admin1_path):
         ('MONGOLIA', 103.5, 46.5), ('RUSSIA', 126.5, 52.3), ('RUSSIA', 96.0, 54.5), ('KAZAKHSTAN', 76.5, 47.2),
         ('KYRGYZSTAN', 74.8, 41.6), ('TAJIKISTAN', 71.0, 38.8), ('UZBEKISTAN', 64.5, 41.6), ('AFGHANISTAN', 66.0, 34.2),
         ('PAKISTAN', 69.8, 29.6), ('TURKMENISTAN', 59.6, 39.0), ('IRAN', 59.4, 33.2), ('NEPAL', 84.0, 28.3), ('BHUTAN', 90.4, 27.45), ('BANGLADESH', 89.6, 24.6),
-        ('SRI LANKA', 80.7, 7.8), ('NORTH KOREA', 126.9, 40.4), ('SOUTH KOREA', 128.0, 36.4), ('JAPAN', 133.6, 35.2),
+        ('SRI LANKA', 80.7, 7.8), ('NORTH KOREA', 126.9, 40.4), ('SOUTH KOREA', 128.0, 36.4), ('JAPAN', 133.6, 35.2, True),
     ]
     D['deco'] = {
         'countries': [dict({'t': t, 'at': P(lo, la)}, **({'big': True} if big else {})) for t, lo, la, *rest in labels for big in [bool(rest and rest[0])] if in_vis(lo, la)],
@@ -645,6 +779,9 @@ def main(world_atlas_dir, admin1_path):
         'china_snapshot': 'China’s 34 provincial-level units, numbered and grouped as in the China Statistical Yearbook',
         'china_stats': 'Population from the Seventh National Population Census, 1 November 2020 (NBS Communiqué No. 3); Hong Kong, Macau and Taiwan as quoted there. Areas as published by each provincial government and statistics office.',
         'china_boundaries': 'Natural Earth 1:50m admin-1 (public domain); Hong Kong, Macau and Taiwan from Natural Earth 1:50m countries',
+        'japan_snapshot': 'Japan’s 47 prefectures, numbered by their JIS codes and grouped in the eight regions',
+        'japan_stats': 'Population from the 2020 Population Census of Japan, 1 October 2020, final figures (Statistics Bureau of Japan). Areas from the Geospatial Information Authority of Japan as at 1 April 2021 (Japan Statistical Yearbook 2022); Hokkaidō’s includes the southern Kuril Islands.',
+        'japan_boundaries': 'Natural Earth 1:10m admin-1 (public domain), simplified; the Amami Islands returned from Okinawa to Kagoshima',
         'proj': ALB, 'vn_area': vn_area, 'circle': [round(circle.x), round(circle.y), round(cr)], 'mist_km': MIST_KM,
         'country_bbox': [round(v) for v in country_box],
         'territory_bbox': [round(v) for v in tb],
@@ -656,18 +793,21 @@ def main(world_atlas_dir, admin1_path):
     D.pop('others', None); D.pop('land', None)
 
     blob = json.dumps(D, ensure_ascii=False, separators=(',', ':'))
-    html = INDEX.read_text(encoding='utf-8')
+    out = Path(out_path or os.environ.get('MAP_OUT') or INDEX)
+    html = out.read_text(encoding='utf-8')
     new, n = re.subn(r'(<script id="vn-data" type="application/json">).*?(</script>)',
                      lambda m: m.group(1) + blob + m.group(2), html, count=1, flags=re.S)
     assert n == 1
-    INDEX.write_text(new, encoding='utf-8')
+    out.write_text(new, encoding='utf-8')
     ca = D['china']['area']
     print(f'China: {ca:,} km² = {ca / vn_area:.1f} × Vietnam ({vn_area:,} km², Atlat)')
     print(f'wrote {len(blob):,} bytes of map data: provinces {sum(len(p["d"]) for p in D["provinces"]):,}, '
           f'China {sum(len(u["d"]) for u in D["china"]["units"]):,} + outline {len(D["china"]["outline"]) + len(D["china"]["outline2"]):,}, '
+          f'Japan {sum(len(u["d"]) for u in D["japan"]["units"]):,} + outline {len(D["japan"]["outline"]):,} '
+          f'(all Japan {len(json.dumps(D["japan"], ensure_ascii=False, separators=(",", ":")).encode()):,} bytes), '
           f'countries {sum(len(c["d"]) for c in out_countries):,} ({len(out_countries)}), borders {len(D["borders"]):,} ({len(border_lines)} lines), '
-          f'cities {len(D["deco"]["capitals"])}')
+          f'cities {len(D["deco"]["capitals"])} -> {out}')
 
 if __name__ == '__main__':
-    if len(sys.argv) != 3: sys.exit(__doc__)
-    main(sys.argv[1], sys.argv[2])
+    if len(sys.argv) not in (4, 5): sys.exit(__doc__)
+    main(*sys.argv[1:])

@@ -2,7 +2,7 @@
 // All the owner's apps share one origin (johnbui765.github.io), so this worker only ever opens or
 // deletes caches whose names start with PREFIX, and looks files up in its own cache only.
 const PREFIX = 'map-learning-';
-const VERSION = PREFIX + 'v5';
+const VERSION = PREFIX + 'v6';
 const ASSETS = [
   "./",
   "./index.html",
@@ -25,7 +25,11 @@ const ASSETS = [
   "./ukai-cn-subset.woff2",
   "./pinyincheck.js",
   "./pinyin.js",
-  "./extract.js"
+  "./extract.js",
+  "./noto-sans-jp-400-subset.woff2",
+  "./noto-sans-jp-600-subset.woff2",
+  "./klee-one-jp-subset.woff2",
+  "./jp-check.js"
 ];
 
 self.addEventListener('install', event => {

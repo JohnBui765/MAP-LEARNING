@@ -1,12 +1,15 @@
-Fonts used by Map Learning for China’s names
-==============================================
+Fonts used by Map Learning for China’s and Japan’s names
+========================================================
 
-The map labels and the table use Be Vietnam Pro (OFL.txt) for Vietnamese and English, and the two
-Noto Sans SC files below for Chinese characters and pinyin. The facts panel shows each Chinese name in
-the KaiTi (handwriting) style of AR PL UKai CN, the font Hanzi Grid prints its practice sheets with.
-All three are MODIFIED (cut-down) copies, made by make_cn_fonts.py from the full fonts kept in the
-Hanzi Grid repository (CHINESE-HANDWRITING-PRACTICE-1/fonts/source/). The same notice is written into
-each file’s "Description" name record.
+The map labels and the table use Be Vietnam Pro (OFL.txt) for Vietnamese and English, the two
+Noto Sans SC files below for Chinese characters and pinyin, and the two Noto Sans JP files for
+Japanese kanji, kana and Hepburn romaji. The facts panel shows each Chinese name in the KaiTi
+(handwriting) style of AR PL UKai CN, the font Hanzi Grid prints its practice sheets with, and each
+Japanese name in Klee One, a textbook (kyōkasho-tai) handwriting style.
+All are MODIFIED (cut-down) copies, made by make_fonts.py (earlier make_cn_fonts.py) from the full
+fonts: the Chinese ones kept in the Hanzi Grid repository (CHINESE-HANDWRITING-PRACTICE-1/fonts/source/),
+the Japanese ones from github.com/google/fonts (ofl/notosansjp, ofl/kleeone). The same notice is
+written into each file’s "Description" name record.
 
 noto-sans-sc-400-subset.woff2
   Modified version of Noto Sans SC for Map Learning: the Regular (400) weight of the variable font, reduced on 2026-11-15 with fontTools to 127 Chinese characters (China’s provinces, capitals and abbreviations) plus Latin, pinyin and punctuation; hinting removed; saved as WOFF2. Licensed under the SIL Open Font License 1.1 (see OFL-notosanssc.txt).
@@ -17,6 +20,19 @@ noto-sans-sc-600-subset.woff2
 ukai-cn-subset.woff2
   Modified version of AR PL UKai CN for Map Learning: reduced on 2026-11-15 with fontTools to 127 Chinese characters (China’s provinces, capitals and abbreviations); hinting removed; saved as WOFF2. Licensed under the Arphic Public License (see LICENSE-ukai.txt).
 
+noto-sans-jp-400-subset.woff2
+  Modified version of Noto Sans JP for Map Learning: the Regular (400) weight of the variable font, reduced on 2026-12-17 with fontTools to 112 kanji and 53 kana (Japan’s prefectures and capitals) plus Latin, Hepburn long vowels and punctuation; hinting removed; saved as WOFF2. Licensed under the SIL Open Font License 1.1 (see OFL-notosansjp.txt).
+
+noto-sans-jp-600-subset.woff2
+  Modified version of Noto Sans JP for Map Learning: the SemiBold (600) weight of the variable font, reduced on 2026-12-17 with fontTools to 112 kanji and 53 kana (Japan’s prefectures and capitals) plus Latin, Hepburn long vowels and punctuation; hinting removed; saved as WOFF2. Licensed under the SIL Open Font License 1.1 (see OFL-notosansjp.txt).
+
+klee-one-jp-subset.woff2
+  Modified version of Klee One for Map Learning: the Regular weight, reduced on 2026-12-17 with fontTools to 112 kanji and 53 kana (Japan’s prefectures and capitals); hinting removed; saved as WOFF2. Licensed under the SIL Open Font License 1.1 (see OFL-kleeone.txt).
+
 Noto Sans SC: Copyright 2014-2021 Adobe (https://github.com/notofonts/noto-cjk), SIL Open Font License 1.1
   (OFL-notosanssc.txt). The name does not use the Reserved Font Name "Source".
 AR PL UKai CN: Copyright 1999 Arphic Technology Co., Ltd., Arphic Public License (LICENSE-ukai.txt, unchanged).
+Noto Sans JP: Copyright 2014-2021 Adobe (https://github.com/notofonts/noto-cjk), SIL Open Font License 1.1
+  (OFL-notosansjp.txt). The name does not use the Reserved Font Name "Source".
+Klee One: Copyright 2020 The Klee Project Authors (https://github.com/fontworks-fonts/Klee), SIL Open Font
+  License 1.1 (OFL-kleeone.txt).

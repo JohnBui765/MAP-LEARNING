@@ -2,7 +2,8 @@
 
 A practice app for Vietnam's 63 provincial-level units, grouped and numbered as in the
 statistics table of the *Atlat Địa lí Việt Nam*, with China's 34 provincial-level units drawn
-north of them and named in Chinese with pinyin. It is built for the iPhone: install it on the
+north of them, named in Chinese with pinyin, and Japan's 47 prefectures named in Japanese with
+rōmaji. It is built for the iPhone: install it on the
 Home Screen and it works offline, like a native app. It also runs on a laptop.
 Address: **https://johnbui765.github.io/MAP-LEARNING/**
 
@@ -59,19 +60,27 @@ Address: **https://johnbui765.github.io/MAP-LEARNING/**
   as guang3dong1 work too), or the characters, simplified or traditional. Right letters with wrong
   tones show in orange and count as a miss. Tap a unit for its name in Chinese, pinyin, Vietnamese
   and English, its handwriting (KaiTi) form, capital, region, area and 2020 census population.
-- **The country you learn is in colour, the other in jade, every other country in grey.** The chip
-  at the end of the region row (or the Vietnam | China switch in Table, Practice and Progress)
-  changes which country is learned. Vietnam and China swap: one in the Atlat colours, the other in
-  eight tones of jade. Region borders are drawn heavier for the country being learned.
+- **Japan is the third country to learn**, its 47 prefectures numbered by their national codes
+  (JIS X 0401, north to south) in the eight traditional regions (Hokkaidō, Tōhoku, Kantō, Chūbu,
+  Kinki, Chūgoku, Shikoku, Kyūshū–Okinawa). Every mode works for Japan, with its own progress and
+  bests. Names are typed in rōmaji (long marks optional: Tōkyō, Tokyo and Toukyou all count), kana
+  or kanji, with or without -ken, -fu or -to; the Japanese keyboard works. Tap a prefecture for
+  its name in kanji, kana, rōmaji, Vietnamese (Hán-Việt) and English, its textbook handwriting
+  (Klee One) form, capital, region, area and 2020 census population.
+- **The country you learn is in colour, the others in jade, every other country in grey.** The chips
+  at the end of the region row (or the Vietnam | 中国 | 日本 switch in Table, Practice and Progress)
+  change which country is learned: that one is in the Atlat colours, the others in eight tones of
+  jade. Region borders are drawn heavier for the country being learned.
 - **True size.** The map is drawn in an equal-area projection, so China is shown 29 times the size
   of Vietnam, as it is (a Mercator map makes it look about 41 times). Zoom out to see all of China.
-- **The map is a circle** that holds Vietnam and China, centred near 106°E 32.5°N with a radius of
-  about 3,100 km. The countries inside it (Laos, Cambodia, Thailand, Myanmar, India, Mongolia,
-  Russia, Korea, Japan and others) are drawn as grey shapes with their capitals. Beyond its edge the
+- **The map is a circle** that holds Vietnam, China and Japan, centred near 110.5°E 35.5°N with a
+  radius of about 3,340 km. The countries inside it (Laos, Cambodia, Thailand, Myanmar, India,
+  Mongolia, Russia, Korea and others) are drawn as grey shapes with their capitals. Beyond its edge the
   mist thickens and covers every pixel, at every zoom, painted by the graphics chip; zoomed right
   out, you see the whole circle. Hoàng Sa and Trường Sa are at their true positions.
 
-The app is in English; province names are in Vietnamese, and China's names in Chinese with pinyin.
+The app is in English; province names are in Vietnamese, China's names in Chinese with pinyin,
+and Japan's in Japanese with rōmaji (checked by `jp-check.js`; its tests: `node --test jp-check.test.mjs`).
 Typed pinyin is checked by three files copied unchanged from Hanzi Drill (`pinyincheck.js`,
 `pinyin.js`, `extract.js`, which come from Hanzi Grid); to update them, copy them again.
 
@@ -117,25 +126,29 @@ copies keep showing the cached version.
 The map data is embedded in `index.html`. `build_data.py` rebuilds it from
 `vietnam63-base.json` (the provinces, stored in the old Mercator units and converted to the
 equal-area projection), Natural Earth's countries (the neighbours, and Hong Kong, Macau and
-Taiwan) and Natural Earth's admin-1 layer (China's 31 mainland units). It also finds the map's circle, gives
-every province and unit its jade tone and checks China's published areas against the drawn shapes:
+Taiwan) and Natural Earth's admin-1 layers (China's 31 mainland units at 1:50m, Japan's 47
+prefectures at 1:10m). It also finds the map's circle, gives
+every province and unit its jade tone and checks China's and Japan's published areas against the drawn shapes:
 
 ```sh
 pip install shapely
 npm pack world-atlas@2.0.2 && tar xzf world-atlas-2.0.2.tgz
 curl -LO https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_50m_admin_1_states_provinces.geojson
-python3 build_data.py package ne_50m_admin_1_states_provinces.geojson
+curl -LO https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_admin_1_states_provinces.geojson
+python3 build_data.py package ne_50m_admin_1_states_provinces.geojson ne_10m_admin_1_states_provinces.geojson
 ```
 
 The Atlat table (regions, numbers, area, population) is written out in the script and checked
 against the table's region totals. China's table (names, pinyin, traditional spellings, capitals,
 areas, 2020 census) is `china_table.py`, which checks itself (`python3 china_table.py`): the 31 mainland figures add up
-to the census total, and every pinyin has one syllable per character. `make_splash.py
+to the census total, and every pinyin has one syllable per character. Japan's table is `japan_table.py`, which checks itself
+the same way (`python3 japan_table.py`): the 47 figures add up to the 2020 census total. `make_splash.py
 icon-1024.png` remakes the iPhone launch screens.
 
-The three small Chinese fonts (`noto-sans-sc-*-subset.woff2`, `ukai-cn-subset.woff2`) are cut
-from the full fonts kept in the Hanzi Grid repository with `make_cn_fonts.py` (needs
-`pip install fonttools brotli`); `FONTS.txt` records what was changed, as the licences ask.
+The small Chinese fonts (`noto-sans-sc-*-subset.woff2`, `ukai-cn-subset.woff2`) and Japanese
+fonts (`noto-sans-jp-*-subset.woff2`, `klee-one-jp-subset.woff2`) are cut from the full fonts with
+`make_fonts.py` (needs `pip install fonttools brotli`; its header says where the full fonts are;
+it replaces `make_cn_fonts.py`); `FONTS.txt` records what was changed, as the licences ask.
 
 ## Sources and licences
 
@@ -166,6 +179,13 @@ from the full fonts kept in the Hanzi Grid repository with `make_cn_fonts.py` (n
   Ningxia, whose Natural Earth boundary is too small, and Macau. Names: simplified Chinese
   (with traditional spellings accepted when typed), Hanyu Pinyin, the usual Hán-Việt names,
   GB/T 2260 codes.
+- Japan's prefectures: boundaries from Natural Earth 1:10m admin-1 (public domain), simplified to
+  about 0.7 km, with the Amami Islands moved from Okinawa to Kagoshima, where they belong.
+  Hokkaidō is drawn without the southern Kuril Islands, which its official area includes.
+  Population: 2020 Population Census, 1 October 2020 (Statistics Bureau of Japan). Area:
+  Geospatial Information Authority of Japan, as at 1 April 2021, as quoted in the Japan
+  Statistical Yearbook. Codes: JIS X 0401. Rōmaji: Hepburn.
 - Typefaces: Be Vietnam Pro, SIL Open Font License 1.1 (see `OFL.txt`); for Chinese, cut-down
   copies of Noto Sans SC (SIL Open Font License, `OFL-notosanssc.txt`) and AR PL UKai CN
-  (Arphic Public License, `LICENSE-ukai.txt`), see `FONTS.txt`.
+  (Arphic Public License, `LICENSE-ukai.txt`); for Japanese, cut-down copies of Noto Sans JP
+(`OFL-notosansjp.txt`) and Klee One (`OFL-kleeone.txt`), both SIL Open Font License; see `FONTS.txt`.

@@ -2,7 +2,7 @@
   "id": "/MAP-LEARNING/",
   "name": "Map Learning",
   "short_name": "Map Learning",
-  "description": "Learn Vietnam's 63 provinces and China's 34 provincial-level units on a map made for your fingers.",
+  "description": "Learn Vietnam's 63 provinces, China's 34 provincial-level units and Japan's 47 prefectures on a map made for your fingers.",
   "lang": "en",
   "start_url": "./",
   "scope": "./",

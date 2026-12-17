@@ -1,10 +1,10 @@
-Fonts used by Map Learning for China’s, Japan’s and Korea’s names
-=================================================================
+Fonts used by Map Learning for China’s, Japan’s, Korea’s and Russia’s names
+===========================================================================
 
 The map labels and the table use Be Vietnam Pro (OFL.txt) for Vietnamese and English, the two
 Noto Sans SC files below for Chinese characters and pinyin, and the two Noto Sans JP files for
 Japanese kanji, kana and Hepburn romaji, and the two Noto Sans KR files for Korean Hangul and
-Hanja (North and South). The facts panel shows each Chinese name in the KaiTi
+Hanja (North and South), and the two Noto Sans RU files for Russian (Cyrillic). The facts panel shows each Chinese name in the KaiTi
 (handwriting) style of AR PL UKai CN, the font Hanzi Grid prints its practice sheets with, and each
 Japanese name in Klee One, a textbook (kyōkasho-tai) handwriting style.
 All are MODIFIED (cut-down) copies, made by make_fonts.py (earlier make_cn_fonts.py) from the full
@@ -36,6 +36,12 @@ noto-sans-kr-400-subset.woff2
 noto-sans-kr-600-subset.woff2
   Modified version of Noto Sans KR for Map Learning: the SemiBold (600) weight of the variable font, reduced on 2026-12-17 with fontTools to 71 Hangul syllables and 81 Hanja (North and South Korea’s provincial-level units) plus Latin, McCune–Reischauer ŏ ŭ and punctuation; hinting removed; saved as WOFF2. Licensed under the SIL Open Font License 1.1 (see OFL-notosanskr.txt).
 
+noto-sans-ru-400-subset.woff2
+  Modified version of Noto Sans for Map Learning: the Regular (400) weight (Noto Sans 2.015 as packaged by @fontsource/noto-sans 5.3.1, its cyrillic and latin files merged), reduced on 2026-12-17 with fontTools to the 66 letters of the Russian alphabet plus digits, space, hyphen, dashes, parentheses and Russian punctuation; hinting removed; saved as WOFF2. Licensed under the SIL Open Font License 1.1 (see OFL-notosans.txt).
+
+noto-sans-ru-600-subset.woff2
+  Modified version of Noto Sans for Map Learning: the SemiBold (600) weight (Noto Sans 2.015 as packaged by @fontsource/noto-sans 5.3.1, its cyrillic and latin files merged), reduced on 2026-12-17 with fontTools to the 66 letters of the Russian alphabet plus digits, space, hyphen, dashes, parentheses and Russian punctuation; hinting removed; saved as WOFF2. Licensed under the SIL Open Font License 1.1 (see OFL-notosans.txt).
+
 Noto Sans SC: Copyright 2014-2021 Adobe (https://github.com/notofonts/noto-cjk), SIL Open Font License 1.1
   (OFL-notosanssc.txt). The name does not use the Reserved Font Name "Source".
 AR PL UKai CN: Copyright 1999 Arphic Technology Co., Ltd., Arphic Public License (LICENSE-ukai.txt, unchanged).
@@ -45,3 +51,5 @@ Klee One: Copyright 2020 The Klee Project Authors (https://github.com/fontworks-
   License 1.1 (OFL-kleeone.txt).
 Noto Sans KR: Copyright 2014-2021 Adobe (https://github.com/notofonts/noto-cjk), SIL Open Font License 1.1
   (OFL-notosanskr.txt). The name does not use the Reserved Font Name "Source".
+Noto Sans (Russian): Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic),
+  SIL Open Font License 1.1 (OFL-notosans.txt), from the npm package @fontsource/noto-sans 5.3.1.

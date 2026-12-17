@@ -3,7 +3,8 @@
 A practice app for Vietnam's 63 provincial-level units, grouped and numbered as in the
 statistics table of the *Atlat Địa lí Việt Nam*, with China's 34 provincial-level units drawn
 north of them, named in Chinese with pinyin, Japan's 47 prefectures named in Japanese with
-rōmaji, and the provinces and cities of North Korea (13) and South Korea (16) named in Hangul. It is built for the iPhone: install it on the
+rōmaji, the provinces and cities of North Korea (13) and South Korea (16) named in Hangul, and Russia's
+83 federal subjects named in Russian and English. It is built for the iPhone: install it on the
 Home Screen and it works offline, like a native app. It also runs on a laptop.
 Address: **https://johnbui765.github.io/MAP-LEARNING/**
 
@@ -74,10 +75,16 @@ Address: **https://johnbui765.github.io/MAP-LEARNING/**
   Hanja, any common romanization (the North's own, McCune–Reischauer, Revised Romanization, older
   spellings such as Pusan) or English. Tap a unit for its Hangul, Hanja, Hán-Việt reading,
   romanizations, capital, region, area and census population (North 2008, South 2020).
+- **Russia is the sixth country**: its 83 federal subjects (the ones the United Nations recognises;
+  Crimea, Sevastopol and the four regions Russia claimed in 2022 are drawn as Ukraine), in the
+  eight federal districts and Rosstat's order. Names are typed in Cyrillic (ё as е, with or without
+  область or край), any common romanization or English. Tap a subject for its Russian name, BGN/PCGN
+  romanization, English and (for Moscow and Saint Petersburg) Vietnamese name, type, capital,
+  district, area and 2021 census population.
 - **The country you learn is in colour, the others in jade, every other country in grey.** In Learn,
-  the country button pinned at the left of the region row opens a sheet of the five countries, and
+  the country button pinned at the left of the region row opens a sheet of the six countries, and
   the row then shows only that country's regions; tapping a unit of another country on the map also
-  switches to it. Table, Practice and Progress keep the Vietnam | 中国 | 日本 | 조선 | 한국 switch. The
+  switches to it. Table, Practice and Progress keep the Vietnam | 中国 | 日本 | 조선 | 한국 | Россия switch. The
   country chosen is the one learned: that one is in the Atlat colours, the others in eight tones of
   jade. Region borders are drawn heavier for the country being learned.
 - **True size.** The map is drawn in an equal-area projection, so China is shown 29 times the size
@@ -184,8 +191,16 @@ it replaces `make_cn_fonts.py`); `FONTS.txt` records what was changed, as the li
 - Neighbouring countries: Natural Earth 1:50m (public domain), via world-atlas, drawn as shapes
   with their capitals. Biển Đông is labelled East Sea, the name Vietnam uses in English; it is
   also known internationally as the South China Sea.
-- Projection: Albers equal-area conic on the sphere, standard parallels 20°N and 45°N, centred on
-  105°E; one world unit is about 0.62 km.
+- Projection: Albers equal-area conic on the sphere, standard parallels 25.5°N and 78.5°N, centred on
+  105°E; one world unit is about 0.62 km. The parallels were chosen when Russia was added: they keep
+  the worst shape distortion anywhere in the six countries to about 13° (it was 108° in Russia with
+  the old 20°N/45°N), and every area stays true. Longitudes are counted from 105°E within ±180°, so
+  the map is cut at 75°W and Chukotka stays whole across 180°.
+- Russia: boundaries from Natural Earth 1:10m admin-1 (public domain), simplified to about 6 km,
+  with Crimea and Sevastopol moved to Ukraine. Population: 2021 All-Russia Population Census,
+  1 October 2021 (Rosstat), 144,699,673 without Crimea and Sevastopol. Area: Rosstat, 17,098,246 km².
+  The figures come from tables citing the census, as Rosstat's site could not be reached. Codes:
+  ISO 3166-2:RU. Romanization: BGN/PCGN.
 - China's units: boundaries from Natural Earth 1:50m admin-1 (public domain), with Hong Kong,
   Macau and Taiwan from the country layer; trimmed to Vietnam's own boundaries along the border.
   Natural Earth draws borders as administered on the ground. Numbered and grouped as in the
@@ -214,4 +229,4 @@ it replaces `make_cn_fonts.py`); `FONTS.txt` records what was changed, as the li
   copies of Noto Sans SC (SIL Open Font License, `OFL-notosanssc.txt`) and AR PL UKai CN
   (Arphic Public License, `LICENSE-ukai.txt`); for Japanese, cut-down copies of Noto Sans JP
 (`OFL-notosansjp.txt`) and Klee One (`OFL-kleeone.txt`), both SIL Open Font License; for Korean, Noto Sans KR (`OFL-notosanskr.txt`, SIL Open Font
-License); see `FONTS.txt`.
+License); for Russian, Noto Sans with its Cyrillic letters (`OFL-notosans.txt`, SIL Open Font License); see `FONTS.txt`.

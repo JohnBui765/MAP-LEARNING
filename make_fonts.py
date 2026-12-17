@@ -1,11 +1,12 @@
 #!/usr/bin/env python3
-"""Make the small fonts the app uses for China's, Japan's and Korea's names (dev only; the app ships the result).
+"""Make the small fonts the app uses for China's, Japan's, Korea's and Russia's names (dev only; the app ships the result).
 
     python3 make_fonts.py --noto-sc path/NotoSansSC[wght].ttf --ukai path/ukai.ttc        (China)
     python3 make_fonts.py --noto-jp path/NotoSansJP[wght].ttf --klee path/KleeOne-Regular.ttf  (Japan)
     python3 make_fonts.py --noto-kr path/NotoSansKR[wght].ttf                                (Korea)
+    python3 make_fonts.py --noto-ru path/to/@fontsource/noto-sans/package                    (Russia)
 
-Any of the three, or several at once. Needs fontTools and brotli (pip install fonttools brotli).
+Any of the four, or several at once. Needs fontTools and brotli (pip install fonttools brotli).
 Sources: China's two fonts are the ones kept in the Hanzi Grid repository
 (CHINESE-HANDWRITING-PRACTICE-1/fonts/source/); Japan's come from github.com/google/fonts
 (ofl/notosansjp/NotoSansJP[wght].ttf and ofl/kleeone/KleeOne-Regular.ttf), Korea's too
@@ -27,6 +28,15 @@ script (or into --out):
   noto-sans-kr-600-subset.woff2   Korean print style, SemiBold weight (map labels)
       Both cut down to the Hangul and Hanja korea_table.py uses (both Koreas), plus the
       Japanese Latin set with the McCune–Reischauer letters ŏ ŭ (Ŏ Ŭ), and punctuation.
+  noto-sans-ru-400-subset.woff2   Russian (Cyrillic) print style, Regular weight
+  noto-sans-ru-600-subset.woff2   Russian, SemiBold weight (map labels)
+      Both hold exactly the Russian alphabet (А–Я, а–я, Ё ё), digits, space, hyphen, dashes,
+      parentheses, . , ' and « »: Be Vietnam Pro has no Cyrillic. Load them with a Cyrillic
+      unicode-range so Latin text stays in Be Vietnam Pro. Source: the npm package
+      @fontsource/noto-sans 5.3.1 (npm pack @fontsource/noto-sans; tarball sha256
+      3a2ddff90abcc3ad1099340a63a00af241df743e163427aa066f6f6eb2f1594f), whose files/ folder has
+      Noto Sans 2.015 (github.com/notofonts/latin-greek-cyrillic) split by script: the cyrillic
+      and latin files of each weight are merged, then cut down. Its LICENSE is OFL-notosans.txt.
   FONTS.txt                       the notice the licences ask for; the entries of fonts not
                                   rebuilt this time are kept as they were
 Japan's characters come from japan_table.all_characters() (and any kanji or kana in
@@ -216,7 +226,49 @@ def build_kr(noto_path, out_dir, use_fixture):
 
 ORDER = ['noto-sans-sc-400-subset.woff2', 'noto-sans-sc-600-subset.woff2', 'ukai-cn-subset.woff2',
          'noto-sans-jp-400-subset.woff2', 'noto-sans-jp-600-subset.woff2', 'klee-one-jp-subset.woff2',
-         'noto-sans-kr-400-subset.woff2', 'noto-sans-kr-600-subset.woff2']
+         'noto-sans-kr-400-subset.woff2', 'noto-sans-kr-600-subset.woff2',
+         'noto-sans-ru-400-subset.woff2', 'noto-sans-ru-600-subset.woff2']
+
+
+# Russia: the whole Russian alphabet (not only the letters of today's names, so a new name or a
+# Cyrillic alternative never falls back to another font), and what Russian names are written with.
+RU_LETTERS = [chr(cp) for cp in range(0x410, 0x450)] + ['\u0401', '\u0451']
+RU_OTHER = list(' \u00a0-()0123456789.,\'\u2013\u2014\u00ab\u00bb')
+
+
+def build_ru(pkg_dir, out_dir):
+    """Noto Sans 400 and 600 from the @fontsource/noto-sans package: its cyrillic and latin
+    WOFF2 files of each weight merged into one font, then cut down to RU_LETTERS + RU_OTHER."""
+    import io
+    from fontTools.merge import Merger
+    files = Path(pkg_dir) / 'files'
+    made = []
+    for weight, style in ((400, 'Regular'), (600, 'SemiBold')):
+        parts = []
+        for script in ('cyrillic', 'latin'):
+            f = TTFont(str(files / f'noto-sans-{script}-{weight}-normal.woff2'))
+            f.flavor = None
+            buf = io.BytesIO(); f.save(buf); buf.seek(0)
+            parts.append(buf)
+        noto = Merger().merge(parts)
+        have = {chr(cp) for cp in noto.getBestCmap()}
+        chars = RU_LETTERS + RU_OTHER
+        missing = [ch for ch in chars if ch not in have]
+        if missing: print(f'  Noto Sans {weight} is missing {"".join(missing)!r}')
+        what = f'the {len(RU_LETTERS)} letters of the Russian alphabet'
+        notice = (f'Modified version of Noto Sans for Map Learning: the {style} ({weight}) weight (Noto Sans 2.015 as '
+                  f'packaged by @fontsource/noto-sans 5.3.1, its cyrillic and latin files merged), reduced on {TODAY} '
+                  f'with fontTools to {what} plus digits, space, hyphen, dashes, parentheses and Russian punctuation; '
+                  'hinting removed; saved as WOFF2. Licensed under the SIL Open Font License 1.1 (see OFL-notosans.txt).')
+        out = out_dir / f'noto-sans-ru-{weight}-subset.woff2'
+        wanted = [ch for ch in chars if ch in have]
+        made.append(save(noto, wanted, notice, out, JP_FEATURES))
+        check = {chr(cp) for cp in TTFont(str(out)).getBestCmap()}
+        lost = [ch for ch in chars if ch not in check]
+        extra = sorted(check - set(chars))
+        print(f'  {out.name}: {len(check)} characters mapped; '
+              f'{"all kept" if not lost else "LOST " + "".join(lost)}{"; extra " + "".join(extra) if extra else ""}')
+    return made
 
 
 def write_notice(out_dir, made):
@@ -225,12 +277,12 @@ def write_notice(out_dir, made):
     old = path.read_text(encoding='utf-8') if path.exists() else ''
     entries = dict(re.findall(r'^(\S+\.woff2)\n  (.+)$', old, re.M))
     entries.update(made)
-    title = 'Fonts used by Map Learning for China’s, Japan’s and Korea’s names'
+    title = 'Fonts used by Map Learning for China’s, Japan’s, Korea’s and Russia’s names'
     text = [title, '=' * len(title), '',
             'The map labels and the table use Be Vietnam Pro (OFL.txt) for Vietnamese and English, the two',
             'Noto Sans SC files below for Chinese characters and pinyin, and the two Noto Sans JP files for',
             'Japanese kanji, kana and Hepburn romaji, and the two Noto Sans KR files for Korean Hangul and',
-            'Hanja (North and South). The facts panel shows each Chinese name in the KaiTi',
+            'Hanja (North and South), and the two Noto Sans RU files for Russian (Cyrillic). The facts panel shows each Chinese name in the KaiTi',
             '(handwriting) style of AR PL UKai CN, the font Hanzi Grid prints its practice sheets with, and each',
             'Japanese name in Klee One, a textbook (kyōkasho-tai) handwriting style.',
             'All are MODIFIED (cut-down) copies, made by make_fonts.py (earlier make_cn_fonts.py) from the full',
@@ -247,7 +299,9 @@ def write_notice(out_dir, made):
              'Klee One: Copyright 2020 The Klee Project Authors (https://github.com/fontworks-fonts/Klee), SIL Open Font',
              '  License 1.1 (OFL-kleeone.txt).',
              'Noto Sans KR: Copyright 2014-2021 Adobe (https://github.com/notofonts/noto-cjk), SIL Open Font License 1.1',
-             '  (OFL-notosanskr.txt). The name does not use the Reserved Font Name "Source".', '']
+             '  (OFL-notosanskr.txt). The name does not use the Reserved Font Name "Source".',
+             'Noto Sans (Russian): Copyright 2022 The Noto Project Authors (https://github.com/notofonts/latin-greek-cyrillic),',
+             '  SIL Open Font License 1.1 (OFL-notosans.txt), from the npm package @fontsource/noto-sans 5.3.1.', '']
     path.write_text('\n'.join(text), encoding='utf-8')
     print(f'{path.name} written')
 
@@ -256,19 +310,21 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--noto-sc'); ap.add_argument('--ukai')
     ap.add_argument('--noto-jp'); ap.add_argument('--klee'); ap.add_argument('--noto-kr')
+    ap.add_argument('--noto-ru', help='the unpacked @fontsource/noto-sans package folder (the one holding files/)')
     ap.add_argument('--jp-chars-fixture', action='store_true',
                     help='take Japan’s characters from the jp-check.test.mjs fixture (provisional, before japan_table.py)')
     ap.add_argument('--kr-chars-fixture', action='store_true',
                     help='take Korea’s characters from the kr-check.test.mjs fixture (provisional, before korea_table.py)')
     ap.add_argument('--out', default=str(ROOT), help='folder to write into (default: next to this script)')
     a = ap.parse_args()
-    if bool(a.noto_sc) != bool(a.ukai) or bool(a.noto_jp) != bool(a.klee) or not (a.noto_sc or a.noto_jp or a.noto_kr):
-        sys.exit('Give --noto-sc with --ukai, and/or --noto-jp with --klee, and/or --noto-kr.')
+    if bool(a.noto_sc) != bool(a.ukai) or bool(a.noto_jp) != bool(a.klee) or not (a.noto_sc or a.noto_jp or a.noto_kr or a.noto_ru):
+        sys.exit('Give --noto-sc with --ukai, and/or --noto-jp with --klee, and/or --noto-kr, and/or --noto-ru.')
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     made = []
     if a.noto_sc: made += build_cn(a.noto_sc, a.ukai, out)
     if a.noto_jp: made += build_jp(a.noto_jp, a.klee, out, a.jp_chars_fixture)
     if a.noto_kr: made += build_kr(a.noto_kr, out, a.kr_chars_fixture)
+    if a.noto_ru: made += build_ru(a.noto_ru, out)
     write_notice(out, made)
 
 

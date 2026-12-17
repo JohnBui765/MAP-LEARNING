@@ -26,6 +26,9 @@ Inputs
   korea_table.py             North Korea's 13 and South Korea's 16 units: names, romanisations, Hanja,
                              capitals, census population, areas. These three files are given in the
                              environment, e.g. MAP_KR_DONG=... MAP_KP_ADM1=... MAP_KP_ADM2=... python3 build_data.py ...
+  russia_table.py            Russia's 83 federal subjects: Russian names, BGN/PCGN romanisation, English names,
+                             capitals, 2021 census population, Rosstat areas, federal districts. Their shapes
+                             come from the Natural Earth 1:10m admin-1 file above.
 Requires Python 3.10+ and shapely 2.1+ (pip install shapely).
 
 Usage
@@ -40,33 +43,41 @@ What it does
      table's area (km²) and 2021 population (thousand people; Niên giám thống kê 2021, NXB Thống kê 2022).
   2. Trường Sa is moved out of the 40% inset back to its true position. The inset transform is
      re-derived here from named islands and checked before it is used.
-  3. Everything is drawn in an equal-area projection (Albers conic), so sizes on the map are true
-     everywhere: China is 29 times Vietnam on the screen as on the ground. One world unit is about
-     0.62 km, as in the old Mercator map, so the app's zoom limits and line widths are unchanged.
+  3. Everything is drawn in an equal-area projection (Albers conic, standard parallels 25.5°N and
+     78.5°N, centred on 105°E), so sizes on the map are true everywhere: China is 29 times Vietnam
+     on the screen as on the ground. One world unit is about 0.62 km, as in the old Mercator map,
+     so the app's zoom limits and line widths are unchanged. Longitudes are taken relative to
+     105°E and normalised into (-180°, 180°], so Chukotka east of 180° joins the rest of Russia.
   4. China's 34 provincial-level units (china_table.py) get their shapes from Natural Earth: the
      31 mainland units from the admin-1 layer, Hong Kong, Macau and Taiwan from the country layer.
      Along the Vietnamese border they are trimmed and stretched to meet the app's own Vietnam.
      Their published areas (china_table.py) are checked against the drawn shapes.
   4b. Japan's 47 prefectures (japan_table.py) get their shapes from Natural Earth 1:10m admin-1,
      simplified as one coverage so that neighbouring prefectures keep identical shared edges.
-  5. The map is one circle: the smallest that holds Vietnam (with its islands), China and Japan, with a
+  4c. Russia's 83 federal subjects (russia_table.py) get their shapes from Natural Earth 1:10m admin-1,
+     without Crimea and Sevastopol, which are drawn with Ukraine; they are fitted to the drawn China
+     and simplified as one coverage. North Korea is fitted to the drawn Russia, and the grey
+     neighbours (Ukraine, Kazakhstan, Mongolia, Finland ...) are cut along its edge.
+  5. The map is one circle: the smallest that holds Vietnam (with its islands), China, Japan and Russia, with a
      little room, plus the band where the app's mist thickens. The other countries inside it are
      drawn as grey shapes only, each with its capital and sometimes one more city. Beyond the circle
      the app shows only fog, so nothing beyond it is drawn.
-  6. Every province of Vietnam and unit of China and Japan gets one of eight jade tones (used when its
-     country is not the one being learned) so that no two neighbours share one, and China and Japan
-     each get an even five-colouring in the Atlat colours for when they are.
+  6. Every province of Vietnam and unit of China, Japan, the two Koreas and Russia gets one of eight
+     jade tones (used when its country is not the one being learned) so that no two neighbours share
+     one, each country taking its tones after the ones before it; each country except Vietnam also
+     gets an even five-colouring in the Atlat colours for when it is.
 """
 import json, math, os, re, sys
 from pathlib import Path
 
 import shapely
 from shapely.geometry import LineString, MultiLineString, MultiPolygon, Point, Polygon, box
-from shapely.ops import polylabel, unary_union
+from shapely.ops import nearest_points, polylabel, unary_union
 
 import china_table
 import japan_table
 import korea_table
+import russia_table
 
 ROOT = Path(__file__).resolve().parent
 BASE = ROOT / 'vietnam63-base.json'
@@ -82,26 +93,54 @@ def mpy(lat): return (MB['mtop'] - merc(lat)) * MB['s']
 def m_to_ll(x, y): return x / MB['s'] + MB['lon0'], imerc(MB['mtop'] - y / MB['s'])
 KM_PER_MERC_UNIT_EQ = 111.32 / MB['s']
 
-# The app's projection: Albers equal-area conic on the sphere, standard parallels 20°N and 45°N,
-# centred on 105°E. Scale is within 6% of true in every direction over Vietnam and China.
+# The app's projection: Albers equal-area conic on the sphere, centred on 105°E, with standard
+# parallels 25.5°N and 78.5°N. Albers is equal-area whatever the parallels, so these only set the
+# shape error; they are the minimax choice over the six countries (Vietnam's Trường Sa at 7.9°N to
+# Franz Josef Land at 81.6°N): no point of any of them is drawn with an angular distortion over
+# 12.8°, and linear scale stays within 0.90–1.12 (see projection_report()). 105°E is the middle of
+# their longitudes (Kaliningrad 19.6°E to Chukotka 169°W = 191°E).
 KU = 111.32 / 180                         # km per world unit at the standard parallels
-ALB = {'lon0': 105.0, 'lat0': 24.0, 'lat1': 20.0, 'lat2': 45.0, 'R': round(6371.0088 / KU, 3), 'ku': KU}
+ALB = {'lon0': 105.0, 'lat0': 24.0, 'lat1': 25.5, 'lat2': 78.5, 'R': round(6371.0088 / KU, 3), 'ku': KU}
 _rad = math.radians
 _N = (math.sin(_rad(ALB['lat1'])) + math.sin(_rad(ALB['lat2']))) / 2
 _C = math.cos(_rad(ALB['lat1'])) ** 2 + 2 * _N * math.sin(_rad(ALB['lat1']))
 def _rho(lat): return ALB['R'] * math.sqrt(_C - 2 * _N * math.sin(_rad(lat))) / _N
 _RHO0 = _rho(ALB['lat0'])
+CUT = ALB['lon0'] - 180                   # the meridian opposite lon0 (75°W), where the map is cut
+def dlon(lon):
+    """lon - lon0, normalised into (-180, 180]: Chukotka east of 180° stays next to the rest of Russia.
+    The app's proj() must do the same: d = lon - lon0; d -= 360 * Math.ceil((d - 180) / 360)."""
+    d = lon - ALB['lon0']
+    return d - 360 * math.ceil((d - 180) / 360)
 def proj(lon, lat):
-    """lon/lat -> world units (x east, y south). No wrap-around: Natural Earth is cut at ±180°."""
-    r, t = _rho(lat), _N * _rad(lon - ALB['lon0'])
+    """lon/lat -> world units (x east, y south)."""
+    r, t = _rho(lat), _N * _rad(dlon(lon))
     return r * math.sin(t), r * math.cos(t) - _RHO0
+def omega_at(lat):
+    """Angular distortion (degrees) and scale along the parallel at a latitude."""
+    k = _N * _rho(lat) / (ALB['R'] * math.cos(_rad(lat)))
+    return math.degrees(2 * math.asin(abs(1 / k - k) / (1 / k + k))), k
+def projection_report():
+    """The shape error at the six countries' southern and northern extremes and in between."""
+    parts = []
+    for lat in (7.9, 25.5, 52.0, 78.5, 81.6):
+        w, k = omega_at(lat)
+        parts.append(f'{lat}°N {w:.1f}° (scale {k:.3f} along the parallel, {1 / k:.3f} along the meridian)')
+    print('projection: angular distortion ' + ', '.join(parts))
+
+def ll_to_world(g):
+    """A lon/lat geometry in world units. Pieces on either side of the cut meridian are projected
+    apart (nothing the map shows reaches it); pieces split at ±180° (Chukotka) join again."""
+    parts = [g.intersection(box(-180, -90, CUT, 90)), g.intersection(box(CUT, -90, 180, 90))] if g.bounds[0] < CUT < g.bounds[2] else [g]
+    out = [shapely.transform(q, lambda a: [proj(x, y) for x, y in a]).buffer(0) for q in parts if not q.is_empty]
+    return unary_union(out).buffer(0) if len(out) > 1 else (out[0] if out else Polygon())
 def P(lon, lat):
     x, y = proj(lon, lat)
     return [round(x), round(y)]
 def from_merc(x, y): return proj(*m_to_ll(x, y))
 def m_ll_of_world(x, y):
-    """The lon/lat of a world point, to 0.1°, for messages."""
-    lo, la = min(((lo / 10, la / 10) for lo in range(800, 1300, 5) for la in range(0, 600, 5)), key=lambda q: math.dist(proj(*q), (x, y)))
+    """The lon/lat of a world point, to 0.5°, for messages."""
+    lo, la = min(((lo / 2, la / 2) for lo in range(0, 400) for la in range(0, 180)), key=lambda q: math.dist(proj(*q), (x, y)))
     return f'{lo:.1f}°E {la:.1f}°N'
 
 # ---------------------------------------------------------------- compact path codec
@@ -263,19 +302,21 @@ def fit_inset(inset_rings):
 
 # ---------------------------------------------------------------- Natural Earth
 def topo_decode(path):
+    """Natural Earth countries in world units, and each topology arc as a world-unit line (split
+    where it crosses the cut meridian), for the borders between neighbours."""
     T = json.loads(Path(path).read_text())
     sc, tr = T['transform']['scale'], T['transform']['translate']
-    arcs = []
+    arcs_ll = []
     for a in T['arcs']:
         x = y = 0; pts = []
         for dx, dy in a:
             x += dx; y += dy
-            pts.append(proj(x * sc[0] + tr[0], max(-85.0, min(85.0, y * sc[1] + tr[1]))))
-        arcs.append(pts)
+            pts.append((x * sc[0] + tr[0], max(-85.0, min(85.0, y * sc[1] + tr[1]))))
+        arcs_ll.append(pts)
     def ring(ix):
         out = []
         for i in ix:
-            seg = arcs[i] if i >= 0 else arcs[~i][::-1]
+            seg = arcs_ll[i] if i >= 0 else arcs_ll[~i][::-1]
             out.extend(seg if not out else seg[1:])
         return out
     geoms = []
@@ -285,9 +326,18 @@ def topo_decode(path):
         shp = []
         for P_ in polys:
             rings = [ring(r) for r in P_]
-            if len(rings[0]) >= 4: shp.append(Polygon(rings[0], [r for r in rings[1:] if len(r) >= 4]))
-        geoms.append({'name': g['properties']['name'], 'id': g.get('id'), 'geom': unary_union([p.buffer(0) for p in shp]),
+            if len(rings[0]) >= 4: shp.append(Polygon(rings[0], [r for r in rings[1:] if len(r) >= 4]).buffer(0))
+        geoms.append({'name': g['properties']['name'], 'id': g.get('id'), 'geom': ll_to_world(unary_union(shp)),
                       'arcs': [abs(i) if i >= 0 else ~i for P_ in polys for r in P_ for i in r]})
+    arcs = []
+    for pts in arcs_ll:
+        lines, cur = [], []
+        for lon, lat in pts:
+            if cur and (cur[-1][0] < CUT) != (lon < CUT): lines.append(cur); cur = []
+            cur.append((lon, lat))
+        lines.append(cur)
+        ws = [[proj(*q) for q in l] for l in lines if len(l) >= 2]
+        arcs.append(MultiLineString(ws) if ws else LineString())
     return geoms, arcs
 
 # The clear circle reaches this far beyond the farthest point of Vietnam or China, and the mist then
@@ -746,6 +796,171 @@ def build_korea(kr_dong_path, kp_adm1_path, kp_adm2_path, foreign, land):
         print(f'{cc.upper()}: no land neighbour: {", ".join(alone) or "none"}')
     return out, geoms, segs_all
 
+# ---------------------------------------------------------------- Russia's 83 federal subjects
+# Natural Earth 1:10m admin-1. Natural Earth files Crimea (UA-43) and Sevastopol (UA-40) under
+# Russia: they are left out here and drawn with Ukraine. Its ISO codes for Moscow city and Moscow
+# Oblast are swapped, and a small island in the Gulf of Ob has no code; both are put right below.
+# The drawn China and Japan never change: Russia gives up what overlaps them and takes the slivers
+# between Russia and China, as Korea does; Korea is then fitted to the drawn Russia.
+RU_NE_ISO = {'RU-MOS': 'RU-MOW', 'RU-MOW': 'RU-MOS', 'RU-X01~': 'RU-YAN'}
+RU_NE_NAME = {'RU-MOS': 'Москва', 'RU-MOW': 'Московская область'}       # Natural Earth's name_ru, to check the swap
+RU_NOT_RUSSIA = {'UA-43', 'UA-40'}        # Crimea and Sevastopol: Ukraine
+RU_SIMPLIFY = 10.0                        # world units ≈ 6.2 km, coverage simplification
+RU_MIN_ISLET = 40.0                       # km²: smaller islands are not drawn
+RU_NEAR = 25                              # world units ≈ 15 km: gaps with China and the grey neighbours narrower than this are closed
+RU_AREA_WARN = 0.05
+
+def russia_geoms(admin10_path, china, japan, land, ukraine):
+    """Each federal subject's shape in world units, keyed by ISO code. china, japan: the drawn
+    shapes, which Russia meets but never covers; ukraine: Ukraine in Natural Earth 1:10m with Crimea
+    and Sevastopol, which Russia never covers either. land: Natural Earth's land of Russia and China,
+    so that gap filling never spills into a river or the sea."""
+    G = json.loads(Path(admin10_path).read_text(encoding='utf-8'))
+    ll = {}
+    for f in G['features']:
+        pr = f['properties']
+        if pr.get('adm0_a3') != 'RUS' or pr['iso_3166_2'] in RU_NOT_RUSSIA: continue
+        ne = pr['iso_3166_2']
+        if ne in RU_NE_NAME: assert pr['name_ru'] == RU_NE_NAME[ne], (ne, pr['name_ru'])
+        ll.setdefault(RU_NE_ISO.get(ne, ne), []).append(shapely.geometry.shape(f['geometry']).buffer(0))
+    isos = [u['iso'] for u in russia_table.units()]
+    assert sorted(ll) == sorted(isos), set(ll) ^ set(isos)
+    raw, dropped, kept_area = {}, 0, 0.0
+    for k in isos:
+        g = ll_to_world(unary_union(ll[k]))
+        keep = [p for p in _polys(g) if p.area * KU * KU >= RU_MIN_ISLET]
+        dropped += len(_polys(g)) - len(keep)
+        raw[k] = _fill_holes(unary_union(keep), 1.0)
+        kept_area += raw[k].area
+    chu = raw['RU-CHU']
+    print(f'Russia: {dropped} islands under {RU_MIN_ISLET:.0f} km² dropped; Chukotka in {len(_polys(chu))} polygons after joining at 180°, '
+          f'largest {max(p.area for p in _polys(chu)) * KU * KU:,.0f} km²')
+    foreign = unary_union([china, japan, ukraine])
+    ru_u = unary_union(list(raw.values()))
+    over = ru_u.intersection(foreign)
+    touch = lambda g, *others: unary_union([p for p in _polys(g) if all(p.distance(o) < 0.5 for o in others)])
+    gap = ru_u.buffer(RU_NEAR).intersection(china.buffer(RU_NEAR)).intersection(land).difference(ru_u).difference(china)
+    gap = touch(gap, ru_u, china)
+    print(f'Russia–China: {over.area * KU * KU:,.0f} km² claimed by both (given to China), {gap.area * KU * KU:,.0f} km² claimed by neither (given to Russia)')
+    cores = {k: raw[k].difference(foreign).buffer(0) for k in isos}
+    extra = _split_to_nearest(gap, cores) if not gap.is_empty else {}
+    units, acc = {}, Polygon()
+    for k in isos:
+        g = unary_union([cores[k], extra.get(k, Polygon())]).buffer(0).difference(acc).buffer(0)
+        g = unary_union([p for p in _polys(g) if p.area > 0.05])
+        units[k] = g; acc = unary_union([acc, g])
+    # Node all edges, cut the plane into faces and give each face back to its unit, so that
+    # neighbours share exactly the same vertices (coverage simplification needs that).
+    units = {k: shapely.set_precision(g, 1e-4) for k, g in units.items()}
+    faces = list(shapely.get_parts(shapely.polygonize([unary_union([g.boundary for g in units.values()])])))
+    owner = {k: [] for k in isos}
+    tree = shapely.STRtree([units[k] for k in isos])
+    for f in faces:
+        pt = f.point_on_surface()
+        hit = [isos[i] for i in tree.query(pt, predicate='intersects')]
+        if hit: owner[min(hit, key=lambda k: units[k].distance(pt))].append(f)
+    units = {k: unary_union(v) if v else Polygon() for k, v in owner.items()}
+    print(f'Russia: coverage valid before simplification: {bool(shapely.coverage_is_valid([units[k] for k in isos]))}')
+    simp = dict(zip(isos, shapely.coverage_simplify([units[k] for k in isos], RU_SIMPLIFY)))
+    # Simplification moves the border with China by up to RU_SIMPLIFY: give up what now overlaps
+    # China (and Japan) and take back the thin gaps, then round all the edges together onto the
+    # integer grid, as for Korea.
+    for k in isos: simp[k] = simp[k].buffer(0).difference(foreign).buffer(0)
+    ku = unary_union(list(simp.values()))
+    gap = ku.buffer(RU_SIMPLIFY + 2).intersection(china.buffer(RU_SIMPLIFY + 2)).difference(ku).difference(foreign)
+    gap = touch(gap, ku, china)
+    gap = unary_union([p for p in _polys(gap) if p.area * KU * KU < 60])
+    if not gap.is_empty:
+        for k, v in _split_to_nearest(gap, simp).items():
+            simp[k] = unary_union([simp[k], v.difference(unary_union([simp[j] for j in isos if j != k]))]).buffer(0)
+    simp = {k: unary_union([p for p in _polys(g) if p.area * KU * KU >= 1.0]) for k, g in simp.items()}
+    ku = unary_union(list(simp.values()))
+    lines = unary_union([g.boundary for g in simp.values()] + [foreign.boundary.intersection(ku.buffer(6))])
+    lines = unary_union(shapely.set_precision(lines, 1.0))
+    faces = list(shapely.get_parts(shapely.polygonize([lines])))
+    owner = {k: [] for k in isos}
+    vals = [simp[k] for k in isos]
+    tree = shapely.STRtree(vals)
+    for f in faces:
+        pt = f.point_on_surface()
+        if foreign.intersects(pt): continue          # China and Japan keep every face of theirs
+        hit = [isos[i] for i in tree.query(pt, predicate='intersects')]
+        if not hit:
+            near = [isos[i] for i in tree.query(pt, predicate='dwithin', distance=1.0)]
+            if not near: continue
+            hit = near
+        owner[min(hit, key=lambda k: simp[k].distance(pt))].append(f)
+    out = {k: unary_union(v) for k, v in owner.items()}
+    return {k: unary_union([p for p in _polys(g) if p.area * KU * KU >= 1.0]) for k, g in out.items()}
+
+# Why some drawn areas differ from the published ones by more than RU_AREA_WARN.
+RU_AREA_CAUSE = {
+    'RU-SPE': 'Natural Earth draws the city larger than its boundary (a coarse line through the Gulf of Finland and the suburbs)',
+    'RU-MOW': 'a unit of 2,561 km² drawn from a coarse Natural Earth line; simplification adds a few km',
+    'RU-IVA': 'Natural Earth’s line with Vladimir, Kostroma and Nizhny Novgorod gives Ivanovo more than its share',
+    'RU-KGD': 'the official area includes the Russian parts of the Curonian and Vistula lagoons, drawn as water',
+    'RU-YAN': 'the official area includes inland waters, among them much of the Gulf of Ob and Taz Estuary, drawn as sea',
+    'RU-AST': 'the official area includes Volga delta waters and part of the Caspian shore drawn as sea',
+    'RU-IN': 'the published area is the pre-2019 figure; after the border agreement with Chechnya other sources give 3,123 km²',
+    'RU-CE': 'the published area is the pre-2019 figure; Chechnya gained land from Ingushetia in the 2018–2019 border agreement',
+}
+
+def build_russia(geoms):
+    units = russia_table.check()
+    regions = russia_table.regions()
+    for u in units:
+        g = geoms[u['iso']]
+        drawn = g.area * KU * KU
+        u['areaMap'] = round(drawn)
+        if abs(drawn / u['area'] - 1) > RU_AREA_WARN:
+            print(f"  ru{u['c']} {u['en']}: drawn {drawn:,.0f} km², published {u['area']:,} km² ({drawn / u['area'] - 1:+.1%}): {RU_AREA_CAUSE.get(u['iso'], 'no cause found')}")
+        u['d'] = encode([r for poly in to_polys(g) for r in poly])
+        rings = parse_rings(u['d'])
+        u['box'] = bbox(max(rings, key=ring_area))
+        poly = max((Polygon(q[0], q[1:]) for q in to_polys(g)), key=lambda q: q.area)
+        pt = polylabel(poly, tolerance=2.0)
+        u['lab'] = [round(pt.x), round(pt.y)]
+        u['sz'] = round(2 * poly.boundary.distance(pt), 1)
+        u['capXY'] = P(*u['capLL']) if u['capLL'] else None
+        if u['capLL']:
+            # A capital on a border river (Abakan on the Yenisei) can fall just outside Natural
+            # Earth's line: its dot is moved to the nearest point a unit inside, and reported.
+            pt = Point(proj(*u['capLL']))
+            dist = g.distance(pt)
+            assert dist * KU < 8, (u['iso'], 'capital outside its unit', round(dist * KU, 1), 'km')
+            if not g.buffer(-0.5).contains(pt):
+                q = nearest_points(g.buffer(-1.0), pt)[0]
+                u['capXY'] = [round(q.x), round(q.y)]
+                assert g.contains(Point(u['capXY'])), u['iso']
+                print(f"  ru{u['c']} {u['en']}: capital {u['capEn']} lies {dist * KU:.1f} km outside the drawn shape; its dot is moved inside")
+        del u['capLL']
+    segs = {u['c']: segments(parse_rings(u['d'])) for u in units}
+    codes = [u['c'] for u in units]
+    nb = {c: set() for c in codes}
+    for i, a in enumerate(codes):
+        for b in codes[i + 1:]:
+            if segs[a] & segs[b]: nb[a].add(b); nb[b].add(a)
+    col = colouring(codes, nb, 5)
+    by = {u['c']: u for u in units}
+    for u in units:
+        u['nb'] = sorted(nb[u['c']], key=lambda c: by[c]['stt'])
+        u['col'] = col[u['c']]
+    shared = set.union(*[segs[a] & segs[b] for a in codes for b in codes if a < b])
+    outline_geom = unary_union([geoms[u['iso']] for u in units]).buffer(0)
+    outline_lines = outline_geom.boundary
+    loose = sum(1 for c in codes for (a, b) in segs[c] - shared if LineString([a, b]).distance(outline_lines) > 0.6)
+    print(f'Russia: {sum(len(segs[c]) for c in codes):,} edges, {len(shared):,} shared by two units, {loose} inner edges without a twin')
+    alone = [by[c]['en'] for c in codes if not nb[c]]
+    print(f'Russia: no land neighbour: {", ".join(alone) or "none"}')
+    for i, r in enumerate(regions):
+        us = [u for u in units if u['r'] == i]
+        x0 = min(u['box'][0] for u in us); y0 = min(u['box'][1] for u in us)
+        x1 = max(u['box'][0] + u['box'][2] for u in us); y1 = max(u['box'][1] + u['box'][3] for u in us)
+        r['bbox'] = [x0, y0, x1 - x0, y1 - y0]
+    allb = [p for u in units for r in parse_rings(u['d']) for p in r]
+    return {'regions': regions, 'units': units, 'area': russia_table.AREA_TOTAL,
+            'outline': encode([r for poly in to_polys(outline_geom.simplify(1.0)) for r in poly]), 'outline2': '', 'bbox': bbox(allb)}, segs
+
 # ---------------------------------------------------------------- the other countries: shape and one or two cities
 # Natural Earth names -> the names shown, for the countries near enough to be seen.
 COUNTRY_NAMES = {
@@ -756,6 +971,19 @@ COUNTRY_NAMES = {
     'India': 'India', 'Nepal': 'Nepal', 'Bhutan': 'Bhutan', 'Bangladesh': 'Bangladesh', 'Sri Lanka': 'Sri Lanka',
     'North Korea': 'North Korea', 'South Korea': 'South Korea', 'Japan': 'Japan', 'Iran': 'Iran',
     'Turkmenistan': 'Turkmenistan', 'Siachen Glacier': 'Siachen Glacier',
+    # Reached once Russia joined the map: Europe, the Caucasus, the Middle East and Alaska.
+    'Ukraine': 'Ukraine', 'Belarus': 'Belarus', 'Moldova': 'Moldova', 'Lithuania': 'Lithuania', 'Latvia': 'Latvia',
+    'Estonia': 'Estonia', 'Finland': 'Finland', 'Åland': 'Finland', 'Norway': 'Norway', 'Sweden': 'Sweden', 'Poland': 'Poland',
+    'Georgia': 'Georgia', 'Armenia': 'Armenia', 'Azerbaijan': 'Azerbaijan', 'Turkey': 'Turkey', 'Iraq': 'Iraq', 'Syria': 'Syria',
+    'Lebanon': 'Lebanon', 'Israel': 'Israel', 'Palestine': 'Palestine', 'Jordan': 'Jordan', 'Saudi Arabia': 'Saudi Arabia',
+    'Kuwait': 'Kuwait', 'Bahrain': 'Bahrain', 'Qatar': 'Qatar', 'United Arab Emirates': 'United Arab Emirates', 'Oman': 'Oman',
+    'Yemen': 'Yemen', 'Egypt': 'Egypt', 'Cyprus': 'Cyprus', 'N. Cyprus': 'Cyprus', 'Greece': 'Greece', 'Bulgaria': 'Bulgaria',
+    'Romania': 'Romania', 'Serbia': 'Serbia', 'Kosovo': 'Kosovo', 'Hungary': 'Hungary', 'Slovakia': 'Slovakia', 'Czechia': 'Czechia',
+    'Austria': 'Austria', 'Germany': 'Germany', 'Denmark': 'Denmark', 'Netherlands': 'Netherlands', 'United Kingdom': 'United Kingdom',
+    'Slovenia': 'Slovenia', 'Croatia': 'Croatia', 'Bosnia and Herz.': 'Bosnia and Herzegovina', 'Montenegro': 'Montenegro',
+    'Albania': 'Albania', 'Macedonia': 'North Macedonia', 'Italy': 'Italy', 'Maldives': 'Maldives', 'Palau': 'Palau',
+    'Micronesia': 'Micronesia', 'Guam': 'Guam', 'N. Mariana Is.': 'Northern Mariana Islands', 'Greenland': 'Greenland',
+    'United States of America': 'United States',
 }
 # Each country's capital, and for some one more city (name, lat, lon). Kept only where the map reaches.
 CITIES = [
@@ -768,13 +996,28 @@ CITIES = [
     ('Manila', 14.5995, 120.9842), ('Davao', 7.1907, 125.4553),
     ('Medan', 3.5952, 98.6722), ('Pontianak', -0.0263, 109.3425),
     ('Ulaanbaatar', 47.8864, 106.9057),
-    ('Vladivostok', 43.1155, 131.8855), ('Irkutsk', 52.2870, 104.3050),
     ('Astana', 51.1694, 71.4491), ('Almaty', 43.2220, 76.8512),
     ('Bishkek', 42.8746, 74.5698), ('Dushanbe', 38.5598, 68.7870), ('Tashkent', 41.2995, 69.2401),
     ('Kabul', 34.5553, 69.2075), ('Islamabad', 33.6844, 73.0479), ('Lahore', 31.5204, 74.3587),
     ('New Delhi', 28.6139, 77.2090), ('Kolkata', 22.5726, 88.3639),
     ('Kathmandu', 27.7172, 85.3240), ('Thimphu', 27.4728, 89.6390), ('Dhaka', 23.8103, 90.4125),
     ('Colombo', 6.9271, 79.8612), ('Ashgabat', 37.9601, 58.3261), ('Mashhad', 36.2605, 59.6168),
+    # From Natural Earth 1:10m populated places (admin-0 capitals). Israel's and Palestine's are left
+    # out, being disputed; Anchorage stands for the United States, whose capital is far off the map.
+    ('Kyiv', 50.4353, 30.5147), ('Minsk', 53.9019, 27.5647), ('Chișinău', 47.005, 28.8577), ('Vilnius', 54.6834, 25.3166),
+    ('Riga', 56.95, 24.1), ('Tallinn', 59.4339, 24.728), ('Helsinki', 60.1775, 24.9322), ('Oslo', 59.9186, 10.748),
+    ('Stockholm', 59.3527, 18.0954), ('Warsaw', 52.2519, 20.9981), ('Tbilisi', 41.727, 44.7888), ('Yerevan', 40.1831, 44.5116),
+    ('Baku', 40.3972, 49.8603), ('Ankara', 39.9292, 32.8624), ('Baghdad', 33.3406, 44.3919), ('Damascus', 33.502, 36.2981),
+    ('Beirut', 33.8739, 35.5078), ('Amman', 31.952, 35.9314), ('Riyadh', 24.6428, 46.7708), ('Kuwait City', 29.3717, 47.9764),
+    ('Manama', 26.2361, 50.5831), ('Doha', 25.2866, 51.533), ('Abu Dhabi', 24.4667, 54.3666), ('Muscat', 23.6133, 58.5933),
+    ('Sanaa', 15.3567, 44.2046), ('Cairo', 30.0519, 31.248), ('Nicosia', 35.1667, 33.3666), ('Athens', 37.9853, 23.7314),
+    ('Sofia', 42.6853, 23.3147), ('Bucharest', 44.4353, 26.098), ('Belgrade', 44.8206, 20.466), ('Pristina', 42.6667, 21.166),
+    ('Budapest', 47.502, 19.0814), ('Bratislava', 48.15, 17.117), ('Prague', 50.0853, 14.464), ('Vienna', 48.202, 16.3647),
+    ('Berlin', 52.5238, 13.3996), ('Copenhagen', 55.6805, 12.5615), ('Amsterdam', 52.3519, 4.9147), ('London', 51.5019, -0.1187),
+    ('Ljubljana', 46.0553, 14.515), ('Zagreb', 45.8, 16.0), ('Sarajevo', 43.85, 18.383), ('Podgorica', 42.466, 19.2663),
+    ('Tirana', 41.3275, 19.8189), ('Skopje', 42.0, 21.4335), ('Rome', 41.8979, 12.4813), ('Malé', 4.1667, 73.4999),
+    ('Melekeok', 7.4874, 134.6265), ('Palikir', 6.9166, 158.15), ('Capitol Hill', 15.2113, 145.7506), ('Nuuk', 64.1983, -51.7327),
+    ('Anchorage', 61.22, -149.9002),
 ]
 
 # ---------------------------------------------------------------- main build
@@ -787,6 +1030,7 @@ def korea_inputs():
 
 def main(world_atlas_dir, admin1_path, admin10_path, out_path=None):
     check_table()
+    projection_report()
     korea_paths = korea_inputs()
     D = json.loads(BASE.read_text(encoding='utf-8'))
     BY = {p['c']: p for p in D['provinces']}
@@ -866,7 +1110,15 @@ def main(world_atlas_dir, admin1_path, admin10_path, out_path=None):
     # Japan's prefectures first: they are part of the circle's core.
     D['japan'], jgeoms = build_japan(admin10_path)
     jp_app = unary_union(list(jgeoms.values()))
-    core = unary_union([vn_app, by_id['156']['geom'], by_id['158']['geom'], jp_app])
+    # Russia's 83 subjects as Natural Earth draws them (without Crimea and Sevastopol), for the circle.
+    G10 = json.loads(Path(admin10_path).read_text(encoding='utf-8'))
+    ru_rough = unary_union([ll_to_world(shapely.geometry.shape(f['geometry']).buffer(0)) for f in G10['features']
+                            if f['properties'].get('adm0_a3') == 'RUS' and f['properties']['iso_3166_2'] not in RU_NOT_RUSSIA])
+    # Ukraine's Crimea and Sevastopol, and the four regions Russia claims, from the same layer.
+    ua_ne = {f['properties']['iso_3166_2']: ll_to_world(shapely.geometry.shape(f['geometry']).buffer(0)) for f in G10['features']
+             if f['properties']['iso_3166_2'].startswith('UA-')}
+    del G10
+    core = unary_union([vn_app, by_id['156']['geom'], by_id['158']['geom'], jp_app, ru_rough])
     circle = shapely.minimum_bounding_circle(core).centroid
     cr = shapely.minimum_bounding_radius(core) + ROOM_KM / KU
     print(f'circle: centre {m_ll_of_world(circle.x, circle.y)}, radius {cr * KU:,.0f} km')
@@ -893,32 +1145,67 @@ def main(world_atlas_dir, admin1_path, admin10_path, out_path=None):
     china_ids = {'156', *china_table.NE_COUNTRY.values()}
     japan_ids = {'392'}
     korea_ids = {'408', '410'}                           # North and South Korea: drawn from korea_table
+    russia_ids = {'643'}                                 # Russia: drawn from russia_table
     D['japan'] = D.pop('japan')                          # after China in the data
 
+    # 4b'. Russia's 83 federal subjects, which meet the drawn China exactly and never cover Japan.
+    china_drawn = unary_union([Polygon(r).buffer(0) for u in D['china']['units'] for r in parse_rings(u['d']) if len(r) >= 3])
+    rgeoms = russia_geoms(admin10_path, china_drawn, jp_app, unary_union([by_id['643']['geom'], by_id['156']['geom']]), unary_union(list(ua_ne.values())))
+    D['ru'], rsegs = build_russia(rgeoms)
+    russia_drawn = unary_union(list(rgeoms.values()))
+    far = Point(circle.x, circle.y).hausdorff_distance(russia_drawn.convex_hull.boundary)
+    assert far <= cr - ROOM_KM / KU + 1, f'Russia reaches {far * KU:,.0f} km from the centre'
+    for iso in ('UA-43', 'UA-40', 'UA-14', 'UA-09', 'UA-23', 'UA-65'):
+        ovg = ua_ne[iso].intersection(russia_drawn)
+        ov = ovg.area * KU * KU
+        wide = max([shapely.maximum_inscribed_circle(q, 0.05).length for q in _polys(ovg)] or [0])
+        print(f'  Ukraine {iso}: {ov:.2f} km² inside the drawn Russia (whole-unit rounding of the shared line; widest sliver {2 * wide * KU:.2f} km)')
+        assert 2 * wide < 1.0, iso          # narrower than one world unit: rounding only
+    print(f'Russia–China: overlap {russia_drawn.intersection(china_drawn).area * KU * KU:.2f} km², with Japan {russia_drawn.intersection(jp_app).area * KU * KU:.2f} km²')
+
     # 4c. The other countries, as shapes. Slivers along Vietnam's border go to the nearest one.
-    unnamed = sorted(c['name'] for c in others if c['id'] not in china_ids | japan_ids | korea_ids and c['name'] not in COUNTRY_NAMES)
+    drawn_ids = china_ids | japan_ids | korea_ids | russia_ids
+    unnamed = sorted(c['name'] for c in others if c['id'] not in drawn_ids and c['name'] not in COUNTRY_NAMES)
     if unnamed: print('not drawn (no name in COUNTRY_NAMES):', ', '.join(unnamed))
-    shown = [c for c in others if c['id'] not in china_ids | japan_ids | korea_ids and c['name'] in COUNTRY_NAMES]
+    shown = [c for c in others if c['id'] not in drawn_ids and c['name'] in COUNTRY_NAMES]
     clipped = {c['id']: c['geom'].intersection(vis) for c in shown}
     for q in (getattr(gaps, 'geoms', [gaps]) if not gaps.is_empty else []):
         if any(q.equals(x) for x in taken): continue
         cid = min(clipped, key=lambda i: clipped[i].distance(q))
         clipped[cid] = unary_union([clipped[cid], q])
-    touches_core = lambda g: g.distance(vn_app) < 50 or g.distance(by_id['156']['geom']) < 50
+    # Crimea and Sevastopol are Ukraine's (Natural Earth's country layer puts them in Russia).
+    clipped['804'] = unary_union([clipped['804'], ua_ne['UA-43'], ua_ne['UA-40']]).intersection(vis).buffer(0)
+    # Along Russia, the grey countries meet the drawn Russia exactly: each gives up what overlaps it,
+    # the slivers between them go to the nearest grey country, and after simplification each is cut
+    # along Russia's own edge (it is first grown a little under Russia, so that no gap opens).
+    ru_land = unary_union([by_id[i]['geom'] for i in ('643', *clipped)]).intersection(vis)
+    greys = unary_union(list(clipped.values()))
+    rgap = russia_drawn.buffer(RU_NEAR).intersection(greys.buffer(RU_NEAR)).intersection(ru_land).difference(russia_drawn).difference(greys)
+    rgap = unary_union([q for q in _polys(rgap) if q.distance(russia_drawn) < 0.5 and q.distance(greys) < 0.5])
+    print(f'Russia–grey neighbours: {greys.intersection(russia_drawn).area * KU * KU:,.0f} km² claimed by both (given to Russia), '
+          f'{rgap.area * KU * KU:,.0f} km² claimed by neither (given to the neighbour)')
+    near_ru = {i for i, g in clipped.items() if g.distance(russia_drawn) < RU_NEAR}
+    if not rgap.is_empty:
+        for i, v in _split_to_nearest(rgap, {i: clipped[i] for i in near_ru}).items(): clipped[i] = unary_union([clipped[i], v]).buffer(0)
+    for i in near_ru:
+        g = clipped[i]
+        clipped[i] = unary_union([g.difference(russia_drawn), russia_drawn.intersection(g.buffer(4))]).buffer(0)
+    core_drawn = unary_union([vn_app, by_id['156']['geom'], russia_drawn])
+    touches_core = lambda g: g.distance(core_drawn) < 50
     out_countries = []
     for c in shown:
         g = clipped[c['id']]
         tol, min_area = (1.2, 3) if touches_core(g) else (2.5, 40)
-        polys = to_polys(g.simplify(tol, preserve_topology=True), min_area=min_area)
+        g = g.simplify(tol, preserve_topology=True)
+        if c['id'] in near_ru: g = g.buffer(0).difference(russia_drawn)
+        polys = to_polys(g, min_area=min_area)
         if not polys: continue
         out_countries.append({'n': COUNTRY_NAMES[c['name']], 'id': c['id'], 'd': encode([r for poly in polys for r in poly]), 'geom': g})
     # 4d. North and South Korea, which meet the drawn China and Russia exactly.
-    china_drawn = unary_union([Polygon(r).buffer(0) for u in D['china']['units'] for r in parse_rings(u['d']) if len(r) >= 3])
-    russia = next(c for c in out_countries if c['n'] == 'Russia')
-    russia_drawn = unary_union([Polygon(r).buffer(0) for r in parse_rings(russia['d']) if len(r) >= 3])
     land = unary_union([by_id[i]['geom'] for i in ('408', '410', '156', '643')]).intersection(llbox(120.0, 32.0, 133.0, 44.0))
     kdata, kgeoms, ksegs = build_korea(*korea_paths, unary_union([china_drawn, russia_drawn]), land)
     D['kp'], D['kr'] = kdata['kp'], kdata['kr']
+    D['ru'] = D.pop('ru')                                # after the Koreas in the data
     ko_app = unary_union(list(kgeoms.values()))
     # Korea meets China's own edges: count the edges of China's units that Korea shares.
     cn_segs = set().union(*[segments(parse_rings(u['d'])) for u in D['china']['units'] if u['c'] in ('21', '22')])
@@ -937,16 +1224,30 @@ def main(world_atlas_dir, admin1_path, admin10_path, out_path=None):
         ov = drawn.intersection(jp_app).area * KU * KU
         if ov > 0.5: print(f"  overlap: {c['n']} covers {ov:,.1f} km² of the drawn Japan")
         assert ov < 5, c['n']
+        ovg = drawn.intersection(russia_drawn)
+        ov = ovg.area * KU * KU
+        wide = max([shapely.maximum_inscribed_circle(q, 0.05).length for q in _polys(ovg)] or [0])
+        if ov > 0.5: print(f"  overlap: {c['n']} covers {ov:,.1f} km² of the drawn Russia, in slivers at most {2 * wide * KU:.2f} km wide (whole-unit rounding)")
+        assert 2 * wide < 1.0, c['n']
+    # Gaps along Russia's land borders: land (Natural Earth) within 2 km of both Russia and a
+    # neighbour that no shape covers.
+    nbrs = unary_union([china_drawn, ko_app] + [unary_union([Polygon(r).buffer(0) for r in parse_rings(c['d']) if len(r) >= 3]) for c in out_countries])
+    hole = russia_drawn.buffer(3).intersection(nbrs.buffer(3)).difference(russia_drawn).difference(nbrs).difference(jp_app).intersection(ru_land)
+    wide = max([shapely.maximum_inscribed_circle(q, 0.05).length for q in _polys(hole)] or [0])
+    print(f'Russia: gaps along its land borders: {hole.area * KU * KU:,.2f} km² in all, the widest {2 * wide * KU:.2f} km across')
+    ov = russia_drawn.intersection(china_drawn)
+    wide = max([shapely.maximum_inscribed_circle(q, 0.05).length for q in _polys(ov)] or [0])
+    print(f'Russia–China: overlap {ov.area * KU * KU:,.2f} km², the widest {2 * wide * KU:.2f} km across')
     # International borders between the neighbours (arcs shared by two countries other than
     # Vietnam and China, whose own outlines the app draws).
     users = {}
     for ci, c in enumerate(countries):
         for a in set(c['arcs']): users.setdefault(a, set()).add(ci)
-    skip = {countries.index(vn_ne)} | {i for i, c in enumerate(countries) if c['id'] in china_ids | japan_ids | korea_ids}
+    skip = {countries.index(vn_ne)} | {i for i, c in enumerate(countries) if c['id'] in drawn_ids}
     border_lines = []
     for a, us in users.items():
         if len(us) >= 2 and not (us & skip) and any(countries[u] in others for u in us):
-            ln = LineString(arcs[a]).intersection(vis)
+            ln = arcs[a].intersection(vis)
             border_lines.extend(to_lines(ln.simplify(1.5)))
 
     # 5. Jade tones: one of eight for every province and unit, never shared by two neighbours (also
@@ -957,6 +1258,7 @@ def main(world_atlas_dir, admin1_path, admin10_path, out_path=None):
     for u in D['japan']['units']: nodes.append(('j', u['c'])); geo[('j', u['c'])] = jgeoms[u['c']]
     for cc, tag in (('kp', 'p'), ('kr', 'k')):
         for u in D[cc]['units']: nodes.append((tag, u['c'])); geo[(tag, u['c'])] = kgeoms[(cc, u['c'])]
+    for u in D['ru']['units']: nodes.append(('r', u['c'])); geo[('r', u['c'])] = rgeoms[u['iso']]
     nbj = {n: set() for n in nodes}
     for p in D['provinces']:
         for q in p['nb']: nbj[('v', p['c'])].add(('v', q))
@@ -967,6 +1269,8 @@ def main(world_atlas_dir, admin1_path, admin10_path, out_path=None):
     for cc, tag in (('kp', 'p'), ('kr', 'k')):
         for u in D[cc]['units']:
             for q in u['nb']: nbj[(tag, u['c'])].add((tag, q))
+    for u in D['ru']['units']:
+        for q in u['nb']: nbj[('r', u['c'])].add(('r', q))
     simp = {n: geo[n].simplify(2) for n in nodes}
     grown = {n: simp[n].buffer(3) for n in nodes}
     bb = {n: grown[n].bounds for n in nodes}
@@ -982,18 +1286,22 @@ def main(world_atlas_dir, admin1_path, admin10_path, out_path=None):
     jade = colouring(first, {n: {m for m in nbj[n] if m[0] in 'vc'} for n in first}, 8)
     jade.update(colouring([n for n in nodes if n[0] == 'j'], {n: {m for m in nbj[n] if m[0] in 'vcj'} for n in nodes}, 8, fixed=jade))
     # The two Koreas come after Japan, which keeps its tones.
-    jade.update(colouring([n for n in nodes if n[0] in 'pk'], nbj, 8, fixed=jade))
+    jade.update(colouring([n for n in nodes if n[0] in 'pk'], {n: {m for m in nbj[n] if m[0] != 'r'} for n in nodes}, 8, fixed=jade))
+    # Russia last; every other country keeps its tones.
+    jade.update(colouring([n for n in nodes if n[0] == 'r'], nbj, 8, fixed=jade))
     for p in D['provinces']: p['jade'] = jade[('v', p['c'])]
     for u in D['china']['units']: u['jade'] = jade[('c', u['c'])]
     for u in D['japan']['units']: u['jade'] = jade[('j', u['c'])]
-    tagname = {'v': 'vn', 'c': 'cn', 'j': 'jp', 'p': 'kp', 'k': 'kr'}
-    for cc, tag in (('kp', 'p'), ('kr', 'k')):
+    tagname = {'v': 'vn', 'c': 'cn', 'j': 'jp', 'p': 'kp', 'k': 'kr', 'r': 'ru'}
+    for cc, tag in (('kp', 'p'), ('kr', 'k'), ('ru', 'r')):
         for u in D[cc]['units']:
             u['jade'] = jade[(tag, u['c'])]
             # Neighbours in another country, as app ids ('cn21', 'kr41'), for facts.
             u['nbOther'] = sorted(tagname[m[0]] + m[1] for m in nbj[(tag, u['c'])] if m[0] != tag)
     jt = [jade[n] for n in nodes if n[0] in 'pk']
     print('Korea jade tones used:', {t: jt.count(t) for t in range(8)})
+    jt = [jade[n] for n in nodes if n[0] == 'r']
+    print('Russia jade tones used:', {t: jt.count(t) for t in range(8)})
     for c in out_countries: del c['geom'], c['id']
 
     # 6. Labels and decoration. Everything outside Vietnam uses standard English names; the sea
@@ -1003,10 +1311,14 @@ def main(world_atlas_dir, admin1_path, admin10_path, out_path=None):
         ('CHINA', 104.5, 37.6, True), ('LAOS', 103.1, 19.7), ('CAMBODIA', 104.8, 12.9), ('THAILAND', 101.4, 15.7),
         ('MYANMAR', 96.2, 21.6), ('MALAYSIA', 102.2, 4.6), ('MALAYSIA', 116.6, 5.4), ('BRUNEI', 114.5, 4.35),
         ('PHILIPPINES', 121.6, 16.7), ('INDONESIA', 113.6, -0.9), ('INDIA', 79.5, 22.5), ('INDIA', 93.4, 25.6),
-        ('MONGOLIA', 103.5, 46.5), ('RUSSIA', 126.5, 52.3), ('RUSSIA', 96.0, 54.5), ('KAZAKHSTAN', 76.5, 47.2),
+        ('MONGOLIA', 103.5, 46.5), ('RUSSIA', 95.0, 62.0, True), ('KAZAKHSTAN', 76.5, 47.2),
         ('KYRGYZSTAN', 74.8, 41.6), ('TAJIKISTAN', 71.0, 38.8), ('UZBEKISTAN', 64.5, 41.6), ('AFGHANISTAN', 66.0, 34.2),
         ('PAKISTAN', 69.8, 29.6), ('TURKMENISTAN', 59.6, 39.0), ('IRAN', 59.4, 33.2), ('NEPAL', 84.0, 28.3), ('BHUTAN', 90.4, 27.45), ('BANGLADESH', 89.6, 24.6),
-        ('SRI LANKA', 80.7, 7.8), ('NORTH KOREA', 126.9, 40.4, True), ('SOUTH KOREA', 128.0, 36.4, True), ('JAPAN', 133.6, 35.2, True),
+        ('SRI LANKA', 80.7, 7.8), ('UKRAINE', 31.5, 49.0), ('BELARUS', 28.0, 53.5), ('POLAND', 19.5, 52.0), ('LITHUANIA', 23.9, 55.3),
+        ('LATVIA', 25.5, 56.9), ('ESTONIA', 25.8, 58.7), ('FINLAND', 26.0, 63.5), ('SWEDEN', 16.0, 63.0), ('NORWAY', 14.5, 66.5),
+        ('MOLDOVA', 28.5, 47.2), ('ROMANIA', 25.0, 45.9), ('GEORGIA', 43.5, 42.2), ('ARMENIA', 44.9, 40.2), ('AZERBAIJAN', 47.8, 40.4),
+        ('TURKEY', 34.0, 39.0), ('SYRIA', 38.5, 35.0), ('IRAQ', 43.5, 33.0), ('SAUDI ARABIA', 45.0, 24.5), ('UNITED STATES', -152.0, 64.5),
+        ('NORTH KOREA', 126.9, 40.4, True), ('SOUTH KOREA', 128.0, 36.4, True), ('JAPAN', 133.6, 35.2, True),
     ]
     D['deco'] = {
         'countries': [dict({'t': t, 'at': P(lo, la)}, **({'big': True} if big else {})) for t, lo, la, *rest in labels for big in [bool(rest and rest[0])] if in_vis(lo, la)],
@@ -1019,9 +1331,14 @@ def main(world_atlas_dir, admin1_path, admin10_path, out_path=None):
             {'t': 'Yellow Sea', 'at': P(123.2, 35.4)}, {'t': 'East China Sea', 'at': P(125.0, 28.6)},
             {'t': 'Sea of Japan', 'at': P(134.6, 40.2)}, {'t': 'Bay of Bengal', 'at': P(88.0, 15.5)},
             {'t': 'Taiwan Strait', 'at': P(119.4, 24.6)},
+            {'t': 'Arctic Ocean', 'at': P(100.0, 80.5), 'big': True}, {'t': 'Barents Sea', 'at': P(40.0, 72.5)},
+            {'t': 'Kara Sea', 'at': P(70.0, 74.5)}, {'t': 'Laptev Sea', 'at': P(125.0, 76.0)},
+            {'t': 'East Siberian Sea', 'at': P(160.0, 73.5)}, {'t': 'Bering Sea', 'at': P(178.0, 58.5)},
+            {'t': 'Sea of Okhotsk', 'at': P(148.0, 54.0)}, {'t': 'Caspian Sea', 'at': P(50.5, 42.0)},
+            {'t': 'Black Sea', 'at': P(34.5, 43.3)}, {'t': 'Baltic Sea', 'at': P(19.5, 56.5)},
         ],
         'capitals': [{'t': t, 'at': P(lon, lat)} for t, lat, lon in CITIES if in_vis(lon, lat)],
-        'grid': {'lon': list(range(50, 162, 2)), 'lat': list(range(-12, 72, 2)), 'tropic': 23.4367},
+        'grid': {'lon': list(range(-180, 180, 2)), 'lat': list(range(-12, 90, 2)), 'tropic': 23.4367, 'arctic': 66.5634},
     }
 
     tb = [min(country_box[0], hs_box[0], ts_box[0]), min(country_box[1], hs_box[1], ts_box[1])]
@@ -1045,6 +1362,10 @@ def main(world_atlas_dir, admin1_path, admin10_path, out_path=None):
         'kr_snapshot': 'South Korea’s 16 first-level units since the Gwangju–South Jeolla merger of 1 July 2026, grouped in six regions',
         'kr_stats': 'Population from the 2020 Population and Housing Census, 1 November 2020 (Statistics Korea), by the provinces of 2020; Jeonnam-Gwangju = Gwangju + South Jeolla. Areas from the Cadastral Statistics of the Ministry of Land, Infrastructure and Transport, as at 31 December 2024.',
         'kr_boundaries': 'Statistics Korea SGIS administrative-dong boundaries, version of 1 October 2026, via vuski/admdongkor (CC BY 4.0; KOGL Type 1), dissolved into the 16 units and simplified; Dokdo is too small to draw',
+        'ru_snapshot': 'Russia’s 83 federal subjects (21 republics, 9 krais, 46 oblasts, 2 federal cities, 1 autonomous oblast, 4 autonomous okrugs), numbered in Rosstat’s order and grouped in the eight federal districts',
+        'ru_stats': 'Population from the 2021 All-Russia Population Census, 1 October 2021 (Rosstat), 144,699,673 without Crimea and Sevastopol. Areas from Rosstat, 17,098,246 km² in all. Arkhangelsk and Tyumen oblasts without the autonomous okrugs inside them.',
+        'ru_boundaries': 'Natural Earth 1:10m admin-1 (public domain), simplified, and joined to China, North Korea and the neighbouring countries',
+        'ru_territory': 'Crimea and Sevastopol, annexed by Russia in 2014, and the Donetsk, Luhansk, Zaporizhzhia and Kherson regions, which Russia claimed in 2022, are drawn as part of Ukraine, as the United Nations recognises them.',
         'proj': ALB, 'vn_area': vn_area, 'circle': [round(circle.x), round(circle.y), round(cr)], 'mist_km': MIST_KM,
         'country_bbox': [round(v) for v in country_box],
         'territory_bbox': [round(v) for v in tb],
@@ -1068,6 +1389,7 @@ def main(world_atlas_dir, admin1_path, admin10_path, out_path=None):
           f'China {sum(len(u["d"]) for u in D["china"]["units"]):,} + outline {len(D["china"]["outline"]) + len(D["china"]["outline2"]):,}, '
           f'Japan {sum(len(u["d"]) for u in D["japan"]["units"]):,} + outline {len(D["japan"]["outline"]):,} '
           f'(all Japan {len(json.dumps(D["japan"], ensure_ascii=False, separators=(",", ":")).encode()):,} bytes), '
+          f'Russia {len(json.dumps(D["ru"], ensure_ascii=False, separators=(",", ":")).encode()):,} bytes (paths {sum(len(u["d"]) for u in D["ru"]["units"]):,}, outline {len(D["ru"]["outline"]):,}), '
           f'Korea {len(json.dumps([D["kp"], D["kr"]], ensure_ascii=False, separators=(",", ":")).encode()):,} bytes (North {len(json.dumps(D["kp"], ensure_ascii=False, separators=(",", ":")).encode()):,}, South {len(json.dumps(D["kr"], ensure_ascii=False, separators=(",", ":")).encode()):,}), '
           f'countries {sum(len(c["d"]) for c in out_countries):,} ({len(out_countries)}), borders {len(D["borders"]):,} ({len(border_lines)} lines), '
           f'cities {len(D["deco"]["capitals"])} -> {out}')

@@ -1,13 +1,15 @@
 #!/usr/bin/env python3
-"""Make the small fonts the app uses for China's and Japan's names (dev only; the app ships the result).
+"""Make the small fonts the app uses for China's, Japan's and Korea's names (dev only; the app ships the result).
 
     python3 make_fonts.py --noto-sc path/NotoSansSC[wght].ttf --ukai path/ukai.ttc        (China)
     python3 make_fonts.py --noto-jp path/NotoSansJP[wght].ttf --klee path/KleeOne-Regular.ttf  (Japan)
+    python3 make_fonts.py --noto-kr path/NotoSansKR[wght].ttf                                (Korea)
 
-Either pair, or both at once. Needs fontTools and brotli (pip install fonttools brotli).
+Any of the three, or several at once. Needs fontTools and brotli (pip install fonttools brotli).
 Sources: China's two fonts are the ones kept in the Hanzi Grid repository
 (CHINESE-HANDWRITING-PRACTICE-1/fonts/source/); Japan's come from github.com/google/fonts
-(ofl/notosansjp/NotoSansJP[wght].ttf and ofl/kleeone/KleeOne-Regular.ttf). Writes, next to this
+(ofl/notosansjp/NotoSansJP[wght].ttf and ofl/kleeone/KleeOne-Regular.ttf), Korea's too
+(ofl/notosanskr/NotoSansKR[wght].ttf; Korea has no handwriting font). Writes, next to this
 script (or into --out):
   noto-sans-sc-400-subset.woff2   Chinese print style (黑体), Regular weight
   noto-sans-sc-600-subset.woff2   Chinese print style, SemiBold weight (map labels)
@@ -21,11 +23,17 @@ script (or into --out):
       (which has the Hepburn long vowels ā ē ī ō ū), and Japanese punctuation.
   klee-one-jp-subset.woff2        Klee One (教科書体, the textbook handwriting style), the kanji
                                   and kana only (the facts panel shows each name in it)
+  noto-sans-kr-400-subset.woff2   Korean print style (고딕), Regular weight
+  noto-sans-kr-600-subset.woff2   Korean print style, SemiBold weight (map labels)
+      Both cut down to the Hangul and Hanja korea_table.py uses (both Koreas), plus the
+      Japanese Latin set with the McCune–Reischauer letters ŏ ŭ (Ŏ Ŭ), and punctuation.
   FONTS.txt                       the notice the licences ask for; the entries of fonts not
                                   rebuilt this time are kept as they were
 Japan's characters come from japan_table.all_characters() (and any kanji or kana in
 japan_table.units()). Until japan_table.py exists, --jp-chars-fixture takes them from the
-47-prefecture fixture in jp-check.test.mjs instead (provisional).
+47-prefecture fixture in jp-check.test.mjs instead (provisional). Korea's likewise come from
+korea_table.all_characters() (and any Hangul or Hanja in units_kp() and units_kr()), or with
+--kr-chars-fixture from the 29-unit fixture in kr-check.test.mjs (provisional).
 Why so small: the full fonts are 9-17 MB each; these are a few tens of KB, so the app stays
 quick to install and fits in the offline cache.
 """
@@ -51,6 +59,7 @@ LATIN = [chr(cp) for a, b in LATIN_RANGES for cp in range(a, b + 1)]
 JA_PUNCT = ['\u3000', '「', '」', '・', 'ー', '々']
 
 is_han = lambda ch: '\u3400' <= ch <= '\u9fff' or '\uf900' <= ch <= '\ufaff'
+is_hangul = lambda ch: '\uac00' <= ch <= '\ud7a3'
 is_kana = lambda ch: '\u3041' <= ch <= '\u30ff' and ch not in '・'
 
 
@@ -61,6 +70,12 @@ JP_FEATURES = ['ccmp', 'locl', 'liga', 'calt', 'kern', 'mark', 'mkmk', 'palt', '
 # Japan's Latin: China's set without the pinyin-only letters (ǎ ǐ ǒ ǔ ǖ-ǜ, ń ň, ǹ, ḿ); it keeps ā ē ī ō ū.
 JP_LATIN = [ch for ch in LATIN if not (0x143 <= ord(ch) <= 0x148 or 0x1CD <= ord(ch) <= 0x1DC
                                        or 0x1F8 <= ord(ch) <= 0x1F9 or 0x1E3E <= ord(ch) <= 0x1E3F)]
+
+
+# Korea's Latin: Japan's set plus the McCune–Reischauer breves Ŏ ŏ Ŭ ŭ (the North's names in MR).
+KR_LATIN = JP_LATIN + ['\u014e', '\u014f', '\u016c', '\u016d']
+# Hangul the app may show beyond the unit names: the two countries' own names.
+KR_EXTRA = '대한민국 조선민주주의인민공화국 한국 북한 남한 大韓民國 朝鮮民主主義人民共和國'
 
 
 def cut_down(font, characters, notice, features=('*',)):
@@ -85,8 +100,9 @@ def save(font, chars, notice, out, features=('*',)):
     return out.name, notice
 
 
-def noto_weights(path, label, chars, latin_extra, what, licence, out_dir, stem):
-    """The 400 and 600 instances of a Noto Sans CJK variable font, cut down."""
+def noto_weights(path, label, chars, latin_extra, what, licence, out_dir, stem, latin=None, features=None):
+    """The 400 and 600 instances of a Noto Sans CJK variable font, cut down. latin/features default to
+    China's (LATIN, all features) or, for noto-sans-jp, Japan's (JP_LATIN + JA_PUNCT, JP_FEATURES)."""
     made = []
     for weight, style in ((400, 'Regular'), (600, 'SemiBold')):
         noto = instancer.instantiateVariableFont(TTFont(path), {'wght': weight}, updateFontNames=True)
@@ -97,8 +113,14 @@ def noto_weights(path, label, chars, latin_extra, what, licence, out_dir, stem):
                   f'reduced on {TODAY} with fontTools to {what} plus Latin, {latin_extra} and punctuation; hinting '
                   f'removed; saved as WOFF2. Licensed under the SIL Open Font License 1.1 (see {licence}).')
         jp = stem == 'noto-sans-jp'
-        wanted = [ch for ch in chars + (JP_LATIN + JA_PUNCT if jp else LATIN) if ch in have]
-        made.append(save(noto, wanted, notice, out_dir / f'{stem}-{weight}-subset.woff2', JP_FEATURES if jp else ('*',)))
+        lat = latin if latin is not None else (JP_LATIN + JA_PUNCT if jp else LATIN)
+        feats = features if features is not None else (JP_FEATURES if jp else ('*',))
+        wanted = [ch for ch in chars + lat if ch in have]
+        out = out_dir / f'{stem}-{weight}-subset.woff2'
+        made.append(save(noto, wanted, notice, out, feats))
+        check = {chr(cp) for cp in TTFont(str(out)).getBestCmap()}
+        lost = [ch for ch in chars + lat if ch in have and ch not in check]
+        print(f'  {out.name}: {len(check)} characters mapped; {"all kept" if not lost else "LOST " + "".join(lost)}')
     return made
 
 
@@ -159,8 +181,42 @@ def build_jp(noto_path, klee_path, out_dir, use_fixture):
     return made
 
 
+def fixture_kr_chars():
+    """Provisional: the Hangul and Hanja of the 29-unit fixture in kr-check.test.mjs."""
+    text = (ROOT / 'kr-check.test.mjs').read_text(encoding='utf-8')
+    rows = ''.join(re.findall(r'_ROWS = `(.*?)`', text, re.S))
+    return sorted({ch for ch in rows + KR_EXTRA if is_han(ch) or is_hangul(ch)})
+
+
+def korea_chars(use_fixture):
+    if use_fixture:
+        print('PROVISIONAL: Korea characters from the kr-check.test.mjs fixture, not korea_table.py')
+        return fixture_kr_chars(), 'provisional'
+    sys.path.insert(0, str(ROOT))
+    import korea_table
+    chars = set(korea_table.all_characters()) | set(KR_EXTRA)
+    for fn in ('units_kp', 'units_kr', 'units'):
+        for u in (getattr(korea_table, fn)() if hasattr(korea_table, fn) else []):
+            for v in (u.values() if isinstance(u, dict) else []):
+                for x in (v if isinstance(v, (list, tuple)) else [v]):
+                    if isinstance(x, str): chars.update(x)
+    return sorted(ch for ch in chars if is_han(ch) or is_hangul(ch)), 'korea_table'
+
+
+def build_kr(noto_path, out_dir, use_fixture):
+    chars, source = korea_chars(use_fixture)
+    hangul = [ch for ch in chars if is_hangul(ch)]
+    hanja = [ch for ch in chars if is_han(ch)]
+    what = f'{len(hangul)} Hangul syllables and {len(hanja)} Hanja (North and South Korea’s provincial-level units)'
+    made = noto_weights(noto_path, 'Noto Sans KR', chars, 'McCune–Reischauer ŏ ŭ', what, 'OFL-notosanskr.txt',
+                        out_dir, 'noto-sans-kr', latin=KR_LATIN + JA_PUNCT, features=JP_FEATURES)
+    print(f'{len(chars)} Korean characters ({source}): {"".join(chars)}')
+    return made
+
+
 ORDER = ['noto-sans-sc-400-subset.woff2', 'noto-sans-sc-600-subset.woff2', 'ukai-cn-subset.woff2',
-         'noto-sans-jp-400-subset.woff2', 'noto-sans-jp-600-subset.woff2', 'klee-one-jp-subset.woff2']
+         'noto-sans-jp-400-subset.woff2', 'noto-sans-jp-600-subset.woff2', 'klee-one-jp-subset.woff2',
+         'noto-sans-kr-400-subset.woff2', 'noto-sans-kr-600-subset.woff2']
 
 
 def write_notice(out_dir, made):
@@ -169,16 +225,18 @@ def write_notice(out_dir, made):
     old = path.read_text(encoding='utf-8') if path.exists() else ''
     entries = dict(re.findall(r'^(\S+\.woff2)\n  (.+)$', old, re.M))
     entries.update(made)
-    text = ['Fonts used by Map Learning for China’s and Japan’s names', '=' * 56, '',
+    title = 'Fonts used by Map Learning for China’s, Japan’s and Korea’s names'
+    text = [title, '=' * len(title), '',
             'The map labels and the table use Be Vietnam Pro (OFL.txt) for Vietnamese and English, the two',
             'Noto Sans SC files below for Chinese characters and pinyin, and the two Noto Sans JP files for',
-            'Japanese kanji, kana and Hepburn romaji. The facts panel shows each Chinese name in the KaiTi',
+            'Japanese kanji, kana and Hepburn romaji, and the two Noto Sans KR files for Korean Hangul and',
+            'Hanja (North and South). The facts panel shows each Chinese name in the KaiTi',
             '(handwriting) style of AR PL UKai CN, the font Hanzi Grid prints its practice sheets with, and each',
             'Japanese name in Klee One, a textbook (kyōkasho-tai) handwriting style.',
             'All are MODIFIED (cut-down) copies, made by make_fonts.py (earlier make_cn_fonts.py) from the full',
             'fonts: the Chinese ones kept in the Hanzi Grid repository (CHINESE-HANDWRITING-PRACTICE-1/fonts/source/),',
-            'the Japanese ones from github.com/google/fonts (ofl/notosansjp, ofl/kleeone). The same notice is',
-            'written into each file’s "Description" name record.', '']
+            'the Japanese and Korean ones from github.com/google/fonts (ofl/notosansjp, ofl/kleeone, ofl/notosanskr).',
+            'The same notice is written into each file’s "Description" name record.', '']
     for name in ORDER + sorted(set(entries) - set(ORDER)):
         if name in entries: text += [name, '  ' + entries[name], '']
     text += ['Noto Sans SC: Copyright 2014-2021 Adobe (https://github.com/notofonts/noto-cjk), SIL Open Font License 1.1',
@@ -187,7 +245,9 @@ def write_notice(out_dir, made):
              'Noto Sans JP: Copyright 2014-2021 Adobe (https://github.com/notofonts/noto-cjk), SIL Open Font License 1.1',
              '  (OFL-notosansjp.txt). The name does not use the Reserved Font Name "Source".',
              'Klee One: Copyright 2020 The Klee Project Authors (https://github.com/fontworks-fonts/Klee), SIL Open Font',
-             '  License 1.1 (OFL-kleeone.txt).', '']
+             '  License 1.1 (OFL-kleeone.txt).',
+             'Noto Sans KR: Copyright 2014-2021 Adobe (https://github.com/notofonts/noto-cjk), SIL Open Font License 1.1',
+             '  (OFL-notosanskr.txt). The name does not use the Reserved Font Name "Source".', '']
     path.write_text('\n'.join(text), encoding='utf-8')
     print(f'{path.name} written')
 
@@ -195,17 +255,20 @@ def write_notice(out_dir, made):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--noto-sc'); ap.add_argument('--ukai')
-    ap.add_argument('--noto-jp'); ap.add_argument('--klee')
+    ap.add_argument('--noto-jp'); ap.add_argument('--klee'); ap.add_argument('--noto-kr')
     ap.add_argument('--jp-chars-fixture', action='store_true',
                     help='take Japan’s characters from the jp-check.test.mjs fixture (provisional, before japan_table.py)')
+    ap.add_argument('--kr-chars-fixture', action='store_true',
+                    help='take Korea’s characters from the kr-check.test.mjs fixture (provisional, before korea_table.py)')
     ap.add_argument('--out', default=str(ROOT), help='folder to write into (default: next to this script)')
     a = ap.parse_args()
-    if bool(a.noto_sc) != bool(a.ukai) or bool(a.noto_jp) != bool(a.klee) or not (a.noto_sc or a.noto_jp):
-        sys.exit('Give --noto-sc with --ukai, and/or --noto-jp with --klee.')
+    if bool(a.noto_sc) != bool(a.ukai) or bool(a.noto_jp) != bool(a.klee) or not (a.noto_sc or a.noto_jp or a.noto_kr):
+        sys.exit('Give --noto-sc with --ukai, and/or --noto-jp with --klee, and/or --noto-kr.')
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     made = []
     if a.noto_sc: made += build_cn(a.noto_sc, a.ukai, out)
     if a.noto_jp: made += build_jp(a.noto_jp, a.klee, out, a.jp_chars_fixture)
+    if a.noto_kr: made += build_kr(a.noto_kr, out, a.kr_chars_fixture)
     write_notice(out, made)
 
 

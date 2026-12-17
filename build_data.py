@@ -18,6 +18,14 @@ Inputs
                              prefectures. Get it with:
                                curl -LO https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_admin_1_states_provinces.geojson
   japan_table.py             Japan's 47 prefectures: names, kana, rōmaji, capitals, 2020 census population.
+  $MAP_KR_DONG               South Korea: Statistics Korea SGIS administrative-dong boundaries as republished
+                             by vuski/admdongkor, version 20261001 (CC BY 4.0; KOGL Type 1), one GeoJSON
+                             file (HangJeongDong_ver20261001.geojson) with the 'sido' code on every dong.
+  $MAP_KP_ADM1, $MAP_KP_ADM2 North Korea: geoBoundaries gbOpen PRK-ADM1.geojson and PRK-ADM2.geojson (OCHA ROAP /
+                             WFP, CC BY 3.0 IGO; build of 12 Dec 2023).
+  korea_table.py             North Korea's 13 and South Korea's 16 units: names, romanisations, Hanja,
+                             capitals, census population, areas. These three files are given in the
+                             environment, e.g. MAP_KR_DONG=... MAP_KP_ADM1=... MAP_KP_ADM2=... python3 build_data.py ...
 Requires Python 3.10+ and shapely 2.1+ (pip install shapely).
 
 Usage
@@ -58,6 +66,7 @@ from shapely.ops import polylabel, unary_union
 
 import china_table
 import japan_table
+import korea_table
 
 ROOT = Path(__file__).resolve().parent
 BASE = ROOT / 'vietnam63-base.json'
@@ -531,6 +540,212 @@ def build_japan(admin10_path):
         'bbox': bbox(allb),
     }, geoms
 
+# ---------------------------------------------------------------- North and South Korea
+# South: Statistics Korea SGIS administrative-dong boundaries (vuski/admdongkor ver20261001), North:
+# OCHA ROAP counties via geoBoundaries (see korea_table.py). The two sources leave a strip along
+# the DMZ that is in neither or in both, and the North's border with China does not follow the
+# Natural Earth China that the app draws. Each such strip is cut into small cells, and each cell
+# goes to the nearest unit; then the 29 units are simplified as one coverage, so that the
+# North–South line is one shared edge. China's and Russia's drawn shapes never change: Korea
+# gives up what overlaps them and takes the slivers in between.
+KO_SIMPLIFY = 1.2                         # world units, as for Japan
+KO_NEAR = 12                              # world units ≈ 7 km: gaps narrower than this are closed
+KO_CELL = 1.0                             # world units: cell size for splitting contested strips
+KO_AREA_WARN = 0.05
+
+def _ll_to_world(g):
+    return shapely.transform(g, lambda a: [proj(x, y) for x, y in a]).buffer(0)
+
+def _polys(g):
+    return [p for p in getattr(g, 'geoms', [g]) if isinstance(p, Polygon) and not p.is_empty]
+
+def _fill_holes(g, max_km2):
+    out = []
+    for p in _polys(g):
+        out.append(Polygon(p.exterior, [h for h in p.interiors if Polygon(h).area * KU * KU >= max_km2]))
+    return unary_union(out)
+
+def _split_to_nearest(region, cores):
+    """Cut region into KO_CELL squares on the integer grid and give each piece to the nearest core.
+    Returns {key: geometry}."""
+    import numpy as np
+    out = {}
+    keys = list(cores)
+    for piece in (p for p in _polys(region) if p.area > 1e-6):
+        x0, y0, x1, y1 = piece.bounds
+        gx, gy = np.meshgrid(np.arange(math.floor(x0), math.ceil(x1), KO_CELL), np.arange(math.floor(y0), math.ceil(y1), KO_CELL))
+        gx, gy = gx.ravel(), gy.ravel()
+        cells = shapely.intersection(shapely.box(gx, gy, gx + KO_CELL, gy + KO_CELL), piece)
+        cells = cells[~shapely.is_empty(cells) & (shapely.area(cells) > 0)]
+        if not len(cells): continue
+        pts = shapely.point_on_surface(cells)
+        near = [k for k in keys if cores[k].distance(piece) < 2 * KO_NEAR] or keys
+        dist = np.array([shapely.distance(cores[k], pts) for k in near])
+        for i, c in zip(dist.argmin(axis=0), cells): out.setdefault(near[i], []).append(c)
+    return {k: unary_union(v) for k, v in out.items()}
+
+def korea_geoms(kr_dong_path, kp_adm1_path, kp_adm2_path, foreign, land):
+    """Each unit's shape in world units, keyed ('kp', code) or ('kr', code).
+    foreign: the drawn China and Russia, which Korea must meet but never cover. land: Natural
+    Earth's land of the two Koreas, China and Russia, so that gap filling never spills into the sea."""
+    raw = {}
+    dropped = []
+    G = json.loads(Path(kr_dong_path).read_text(encoding='utf-8'))
+    by = {}
+    for f in G['features']:
+        by.setdefault(f['properties']['sido'], []).append(shapely.geometry.shape(f['geometry']).buffer(0))
+    for code, parts in by.items(): raw[('kr', code)] = _ll_to_world(unary_union(parts))
+    A1 = json.loads(Path(kp_adm1_path).read_text(encoding='utf-8'))
+    A2 = json.loads(Path(kp_adm2_path).read_text(encoding='utf-8'))
+    prov = {korea_table.OCHA_ADM1[f['properties']['shapeName']]: shapely.geometry.shape(f['geometry']).buffer(0) for f in A1['features']}
+    kp_parts, nampho = {}, set()
+    for f in A2['features']:
+        n, g = f['properties']['shapeName'], shapely.geometry.shape(f['geometry']).buffer(0)
+        code = korea_table.OCHA_ADM2_UNIT.get(n) or max(prov, key=lambda c: prov[c].intersection(g).area)
+        if code == '14': nampho.add(n)
+        kp_parts.setdefault(code, []).append(g)
+    assert nampho == korea_table.NAMPHO_COUNTIES, nampho
+    for code, parts in kp_parts.items(): raw[('kp', code)] = _ll_to_world(unary_union(parts))
+    # Islets under 1 km² go (Dokdo, 0.19 km², among them); lakes and closed bays under 1 km² are filled.
+    for k, g in raw.items():
+        keep = [p for p in _polys(g) if p.area * KU * KU >= 1.0]
+        dropped.append(len(_polys(g)) - len(keep))
+        raw[k] = _fill_holes(unary_union(keep), 1.0)
+    keys = sorted(raw)
+    kp_u = unary_union([raw[k] for k in keys if k[0] == 'kp']); kr_u = unary_union([raw[k] for k in keys if k[0] == 'kr'])
+    all_u = unary_union([kp_u, kr_u])
+    # Cores: what exactly one unit claims, minus China and Russia.
+    cores = {}
+    for k in keys:
+        others = unary_union([raw[j] for j in keys if j != k and raw[j].distance(raw[k]) < 1])
+        cores[k] = raw[k].difference(others).difference(foreign).buffer(0)
+    overlap = all_u.difference(unary_union(list(cores.values()))).difference(foreign)
+    dmz = kp_u.buffer(KO_NEAR).intersection(kr_u.buffer(KO_NEAR)).intersection(land).difference(all_u)
+    border = kp_u.buffer(KO_NEAR).intersection(foreign.buffer(KO_NEAR)).intersection(land).difference(all_u).difference(foreign)
+    holes = unary_union([Polygon(h) for p in _polys(all_u) for h in p.interiors]).difference(all_u)
+    # Only the pieces that touch Korea (and, for the border, China or Russia) are filled.
+    touch = lambda g, *others: unary_union([p for p in _polys(g) if all(p.distance(o) < 0.5 for o in others)])
+    contested = unary_union([overlap, touch(dmz, kp_u, kr_u), touch(border, kp_u, foreign),
+                             unary_union([p for p in _polys(holes) if p.area * KU * KU < 1.0])])
+    print(f'Korea: contested strips {overlap.area * KU * KU:,.0f} km² claimed twice, '
+          f'{touch(dmz, kp_u, kr_u).area * KU * KU:,.0f} km² along the DMZ and '
+          f'{touch(border, kp_u, foreign).area * KU * KU:,.0f} km² along China and Russia claimed by neither; '
+          f'{sum(dropped)} islets under 1 km² dropped')
+    extra = _split_to_nearest(contested, cores)
+    units, acc = {}, Polygon()
+    for k in keys:
+        g = unary_union([cores[k], extra.get(k, Polygon())]).buffer(0).difference(acc).buffer(0)
+        g = unary_union([p for p in _polys(g) if p.area > 0.05])
+        units[k] = g; acc = unary_union([acc, g])
+    # The differences above leave shared edges whose vertices do not quite match, which coverage
+    # simplification cannot handle. Node all the edges together, cut the plane into faces and give
+    # each face back to the unit that holds it, so that neighbours share exactly the same vertices.
+    units = {k: shapely.set_precision(g, 1e-4) for k, g in units.items()}
+    faces = list(shapely.get_parts(shapely.polygonize([unary_union([g.boundary for g in units.values()])])))
+    owner = {k: [] for k in keys}
+    tree = shapely.STRtree(list(units.values()))
+    for f in faces:
+        pt = f.point_on_surface()
+        hit = [keys[i] for i in tree.query(pt, predicate='intersects')]
+        if hit: owner[min(hit, key=lambda k: units[k].distance(pt))].append(f)
+    units = {k: unary_union(v) if v else Polygon() for k, v in owner.items()}
+    print(f'Korea: coverage valid before simplification: {bool(shapely.coverage_is_valid(list(units.values())))}')
+    simp = dict(zip(keys, shapely.coverage_simplify([units[k] for k in keys], KO_SIMPLIFY)))
+    # Simplification moves the border with China and Russia by up to a unit: give up what now
+    # overlaps them and take back the thin gaps, so that Korea meets their drawn edges exactly.
+    for k in keys: simp[k] = simp[k].buffer(0).difference(foreign).buffer(0)
+    ku = unary_union(list(simp.values()))
+    gap = ku.buffer(3).intersection(foreign.buffer(3)).difference(ku).difference(foreign)
+    gap = touch(gap, ku, foreign)
+    gap = unary_union([p for p in _polys(gap) if p.area * KU * KU < 5])
+    if not gap.is_empty:
+        cores2 = {k: v for k, v in simp.items() if k[0] == 'kp'}
+        for k, v in _split_to_nearest(gap, cores2).items():
+            simp[k] = unary_union([simp[k], v.difference(unary_union([simp[j] for j in keys if j != k]))]).buffer(0)
+    simp = {k: unary_union([p for p in _polys(g) if p.area * KU * KU >= 0.3]) for k, g in simp.items()}
+    # The app stores whole world units. Rounding each unit on its own can fold a narrow edge over a
+    # neighbour's, so all the edges, with China's and Russia's nearby, are rounded together onto the
+    # integer grid, the plane is cut into faces again, and each face goes back to its unit.
+    ku = unary_union(list(simp.values()))
+    lines = unary_union([g.boundary for g in simp.values()] + [foreign.boundary.intersection(ku.buffer(6))])
+    lines = unary_union(shapely.set_precision(lines, 1.0))
+    faces = list(shapely.get_parts(shapely.polygonize([lines])))
+    owner = {k: [] for k in keys}
+    vals = [simp[k] for k in keys]
+    tree = shapely.STRtree(vals)
+    for f in faces:
+        pt = f.point_on_surface()
+        if foreign.intersects(pt): continue          # China and Russia keep every face of theirs
+        hit = [keys[i] for i in tree.query(pt, predicate='intersects')]
+        if not hit:
+            near = [keys[i] for i in tree.query(pt, predicate='dwithin', distance=1.0)]
+            if not near: continue
+            hit = near
+        owner[min(hit, key=lambda k: simp[k].distance(pt))].append(f)
+    out = {k: unary_union(v) for k, v in owner.items()}
+    return {k: unary_union([p for p in _polys(g) if p.area * KU * KU >= 0.3]) for k, g in out.items()}
+
+def build_korea(kr_dong_path, kp_adm1_path, kp_adm2_path, foreign, land):
+    geoms = korea_geoms(kr_dong_path, kp_adm1_path, kp_adm2_path, foreign, land)
+    korea_table.check()
+    out = {}
+    segs_all = {}
+    for cc, units, regions, total_area in (('kp', korea_table.units_kp(), korea_table.regions_kp(), korea_table.AREA_KP_TOTAL),
+                                           ('kr', korea_table.units_kr(), korea_table.regions_kr(), korea_table.AREA_KR_TOTAL)):
+        for u in units:
+            g = geoms[(cc, u['c'])]
+            drawn = g.area * KU * KU
+            u['areaMap'] = round(drawn)
+            if u['area'] is None: print(f"  {cc}{u['c']} {u['en']}: drawn {drawn:,.0f} km², no published area")
+            elif abs(drawn / u['area'] - 1) > KO_AREA_WARN: print(f"  {cc}{u['c']} {u['en']}: drawn {drawn:,.0f} km², published {u['area']:,} km² ({drawn / u['area'] - 1:+.1%})")
+            u['d'] = encode([r for poly in to_polys(g) for r in poly])
+            rings = parse_rings(u['d'])
+            u['box'] = bbox(max(rings, key=ring_area))
+            poly = max((Polygon(q[0], q[1:]) for q in to_polys(g)), key=lambda q: q.area)
+            pt = polylabel(poly, tolerance=1.0)
+            u['lab'] = [round(pt.x), round(pt.y)]
+            u['sz'] = round(2 * poly.boundary.distance(pt), 1)
+            u['capXY'] = P(*u['capLL']) if u['capLL'] else None
+            if u['capLL']: assert g.distance(Point(proj(*u['capLL']))) < 2, (cc, u['c'], 'capital outside its unit')
+            del u['capLL']
+            segs_all[(cc, u['c'])] = segments(parse_rings(u['d']))
+        codes = [u['c'] for u in units]
+        segs = {c: segs_all[(cc, c)] for c in codes}
+        nb = {c: set() for c in codes}
+        for i, a in enumerate(codes):
+            for b in codes[i + 1:]:
+                if segs[a] & segs[b]: nb[a].add(b); nb[b].add(a)
+        col = colouring(codes, nb, 5)
+        by = {u['c']: u for u in units}
+        for u in units:
+            u['nb'] = sorted(nb[u['c']], key=lambda c: by[c]['stt'])
+            u['col'] = col[u['c']]
+        for r in regions:
+            i = regions.index(r)
+            us = [u for u in units if u['r'] == i]
+            x0 = min(u['box'][0] for u in us); y0 = min(u['box'][1] for u in us)
+            x1 = max(u['box'][0] + u['box'][2] for u in us); y1 = max(u['box'][1] + u['box'][3] for u in us)
+            r['bbox'] = [x0, y0, x1 - x0, y1 - y0]
+        outline_geom = unary_union([geoms[(cc, c)] for c in codes]).buffer(0)
+        allb = [p for u in units for r in parse_rings(u['d']) for p in r]
+        out[cc] = {'regions': regions, 'units': units, 'area': total_area,
+                   'outline': encode([r for poly in to_polys(outline_geom) for r in poly]), 'outline2': '', 'bbox': bbox(allb)}
+    # Shared edges: every edge inside Korea must have a twin; those on the coast or along China and
+    # Russia lie on the outline of the two countries together.
+    keys = list(segs_all)
+    shared = set()
+    for i, a in enumerate(keys):
+        for b in keys[i + 1:]: shared |= segs_all[a] & segs_all[b]
+    ko_lines = unary_union(list(geoms.values())).buffer(0).boundary
+    loose = sum(1 for k in keys for (a, b) in segs_all[k] - shared if LineString([a, b]).distance(ko_lines) > 0.6)
+    ns = segs_all and set().union(*[segs_all[k] for k in keys if k[0] == 'kp']) & set().union(*[segs_all[k] for k in keys if k[0] == 'kr'])
+    print(f'Korea: {sum(len(s) for s in segs_all.values()):,} edges, {len(shared):,} shared by two units '
+          f'({len(ns)} on the North–South line), {loose} inner edges without a twin')
+    for cc in ('kp', 'kr'):
+        alone = [u['en'] for u in out[cc]['units'] if not u['nb']]
+        print(f'{cc.upper()}: no land neighbour: {", ".join(alone) or "none"}')
+    return out, geoms, segs_all
+
 # ---------------------------------------------------------------- the other countries: shape and one or two cities
 # Natural Earth names -> the names shown, for the countries near enough to be seen.
 COUNTRY_NAMES = {
@@ -553,7 +768,6 @@ CITIES = [
     ('Manila', 14.5995, 120.9842), ('Davao', 7.1907, 125.4553),
     ('Medan', 3.5952, 98.6722), ('Pontianak', -0.0263, 109.3425),
     ('Ulaanbaatar', 47.8864, 106.9057),
-    ('Pyongyang', 39.0392, 125.7625), ('Seoul', 37.5665, 126.9780), ('Busan', 35.1796, 129.0756),
     ('Vladivostok', 43.1155, 131.8855), ('Irkutsk', 52.2870, 104.3050),
     ('Astana', 51.1694, 71.4491), ('Almaty', 43.2220, 76.8512),
     ('Bishkek', 42.8746, 74.5698), ('Dushanbe', 38.5598, 68.7870), ('Tashkent', 41.2995, 69.2401),
@@ -564,8 +778,16 @@ CITIES = [
 ]
 
 # ---------------------------------------------------------------- main build
+def korea_inputs():
+    """The three Korean boundary files, from the environment (see the docstring)."""
+    names = ('MAP_KR_DONG', 'MAP_KP_ADM1', 'MAP_KP_ADM2')
+    missing = [n for n in names if not os.environ.get(n)]
+    if missing: sys.exit('set ' + ', '.join(missing) + ' (the Korean boundary files; see the docstring)')
+    return [os.environ[n] for n in names]
+
 def main(world_atlas_dir, admin1_path, admin10_path, out_path=None):
     check_table()
+    korea_paths = korea_inputs()
     D = json.loads(BASE.read_text(encoding='utf-8'))
     BY = {p['c']: p for p in D['provinces']}
 
@@ -670,12 +892,13 @@ def main(world_atlas_dir, admin1_path, admin10_path, out_path=None):
     D['china'], cgeoms, taken = build_china(admin1_path, countries, vn_app, gaps, cores)
     china_ids = {'156', *china_table.NE_COUNTRY.values()}
     japan_ids = {'392'}
+    korea_ids = {'408', '410'}                           # North and South Korea: drawn from korea_table
     D['japan'] = D.pop('japan')                          # after China in the data
 
     # 4c. The other countries, as shapes. Slivers along Vietnam's border go to the nearest one.
-    unnamed = sorted(c['name'] for c in others if c['id'] not in china_ids | japan_ids and c['name'] not in COUNTRY_NAMES)
+    unnamed = sorted(c['name'] for c in others if c['id'] not in china_ids | japan_ids | korea_ids and c['name'] not in COUNTRY_NAMES)
     if unnamed: print('not drawn (no name in COUNTRY_NAMES):', ', '.join(unnamed))
-    shown = [c for c in others if c['id'] not in china_ids | japan_ids and c['name'] in COUNTRY_NAMES]
+    shown = [c for c in others if c['id'] not in china_ids | japan_ids | korea_ids and c['name'] in COUNTRY_NAMES]
     clipped = {c['id']: c['geom'].intersection(vis) for c in shown}
     for q in (getattr(gaps, 'geoms', [gaps]) if not gaps.is_empty else []):
         if any(q.equals(x) for x in taken): continue
@@ -689,7 +912,26 @@ def main(world_atlas_dir, admin1_path, admin10_path, out_path=None):
         polys = to_polys(g.simplify(tol, preserve_topology=True), min_area=min_area)
         if not polys: continue
         out_countries.append({'n': COUNTRY_NAMES[c['name']], 'id': c['id'], 'd': encode([r for poly in polys for r in poly]), 'geom': g})
-    # Guard: no grey country may lie over the drawn Japan (Russia's Kurils lie just off Hokkaido).
+    # 4d. North and South Korea, which meet the drawn China and Russia exactly.
+    china_drawn = unary_union([Polygon(r).buffer(0) for u in D['china']['units'] for r in parse_rings(u['d']) if len(r) >= 3])
+    russia = next(c for c in out_countries if c['n'] == 'Russia')
+    russia_drawn = unary_union([Polygon(r).buffer(0) for r in parse_rings(russia['d']) if len(r) >= 3])
+    land = unary_union([by_id[i]['geom'] for i in ('408', '410', '156', '643')]).intersection(llbox(120.0, 32.0, 133.0, 44.0))
+    kdata, kgeoms, ksegs = build_korea(*korea_paths, unary_union([china_drawn, russia_drawn]), land)
+    D['kp'], D['kr'] = kdata['kp'], kdata['kr']
+    ko_app = unary_union(list(kgeoms.values()))
+    # Korea meets China's own edges: count the edges of China's units that Korea shares.
+    cn_segs = set().union(*[segments(parse_rings(u['d'])) for u in D['china']['units'] if u['c'] in ('21', '22')])
+    ko_segs = set().union(*ksegs.values())
+    print(f'Korea–China: {len(cn_segs & ko_segs):,} edges shared with Liaoning and Jilin exactly; '
+          f'overlap with the drawn China {ko_app.intersection(china_drawn).area * KU * KU:.2f} km², with Russia {ko_app.intersection(russia_drawn).area * KU * KU:.2f} km²')
+    # Guard: no grey country may lie over the drawn Japan (Russia's Kurils lie just off Hokkaido),
+    # nor over either Korea.
+    for c in out_countries:
+        drawn = unary_union([Polygon(r).buffer(0) for r in parse_rings(c['d']) if len(r) >= 3])
+        ov = drawn.intersection(ko_app).area * KU * KU
+        if ov > 0.05: print(f"  overlap: {c['n']} covers {ov:,.2f} km² of the drawn Korea")
+        assert ov < 1, c['n']
     for c in out_countries:
         drawn = unary_union([Polygon(r).buffer(0) for r in parse_rings(c['d']) if len(r) >= 3])
         ov = drawn.intersection(jp_app).area * KU * KU
@@ -700,7 +942,7 @@ def main(world_atlas_dir, admin1_path, admin10_path, out_path=None):
     users = {}
     for ci, c in enumerate(countries):
         for a in set(c['arcs']): users.setdefault(a, set()).add(ci)
-    skip = {countries.index(vn_ne)} | {i for i, c in enumerate(countries) if c['id'] in china_ids | japan_ids}
+    skip = {countries.index(vn_ne)} | {i for i, c in enumerate(countries) if c['id'] in china_ids | japan_ids | korea_ids}
     border_lines = []
     for a, us in users.items():
         if len(us) >= 2 and not (us & skip) and any(countries[u] in others for u in us):
@@ -713,6 +955,8 @@ def main(world_atlas_dir, admin1_path, admin10_path, out_path=None):
     for p in D['provinces']: nodes.append(('v', p['c'])); geo[('v', p['c'])] = unary_union([Polygon(r).buffer(0) for r in parse_rings(p['d']) if len(r) >= 3])
     for u in D['china']['units']: nodes.append(('c', u['c'])); geo[('c', u['c'])] = cgeoms[u['c']]
     for u in D['japan']['units']: nodes.append(('j', u['c'])); geo[('j', u['c'])] = jgeoms[u['c']]
+    for cc, tag in (('kp', 'p'), ('kr', 'k')):
+        for u in D[cc]['units']: nodes.append((tag, u['c'])); geo[(tag, u['c'])] = kgeoms[(cc, u['c'])]
     nbj = {n: set() for n in nodes}
     for p in D['provinces']:
         for q in p['nb']: nbj[('v', p['c'])].add(('v', q))
@@ -720,12 +964,15 @@ def main(world_atlas_dir, admin1_path, admin10_path, out_path=None):
         for q in u['nb']: nbj[('c', u['c'])].add(('c', q))
     for u in D['japan']['units']:
         for q in u['nb']: nbj[('j', u['c'])].add(('j', q))
+    for cc, tag in (('kp', 'p'), ('kr', 'k')):
+        for u in D[cc]['units']:
+            for q in u['nb']: nbj[(tag, u['c'])].add((tag, q))
     simp = {n: geo[n].simplify(2) for n in nodes}
     grown = {n: simp[n].buffer(3) for n in nodes}
     bb = {n: grown[n].bounds for n in nodes}
     for i, a in enumerate(nodes):
         for b in nodes[i + 1:]:
-            if a[0] == b[0] and a[0] in 'vcj': continue         # already known from the tables
+            if a[0] == b[0]: continue                           # already known from the tables
             A, Q = bb[a], bb[b]
             if A[2] < Q[0] or Q[2] < A[0] or A[3] < Q[1] or Q[3] < A[1]: continue
             if grown[a].intersects(simp[b]): nbj[a].add(b); nbj[b].add(a)
@@ -733,10 +980,20 @@ def main(world_atlas_dir, admin1_path, admin10_path, out_path=None):
     # least-used tones, never one of a neighbour's.
     first = [n for n in nodes if n[0] in 'vc']
     jade = colouring(first, {n: {m for m in nbj[n] if m[0] in 'vc'} for n in first}, 8)
-    jade.update(colouring([n for n in nodes if n[0] == 'j'], nbj, 8, fixed=jade))
+    jade.update(colouring([n for n in nodes if n[0] == 'j'], {n: {m for m in nbj[n] if m[0] in 'vcj'} for n in nodes}, 8, fixed=jade))
+    # The two Koreas come after Japan, which keeps its tones.
+    jade.update(colouring([n for n in nodes if n[0] in 'pk'], nbj, 8, fixed=jade))
     for p in D['provinces']: p['jade'] = jade[('v', p['c'])]
     for u in D['china']['units']: u['jade'] = jade[('c', u['c'])]
     for u in D['japan']['units']: u['jade'] = jade[('j', u['c'])]
+    tagname = {'v': 'vn', 'c': 'cn', 'j': 'jp', 'p': 'kp', 'k': 'kr'}
+    for cc, tag in (('kp', 'p'), ('kr', 'k')):
+        for u in D[cc]['units']:
+            u['jade'] = jade[(tag, u['c'])]
+            # Neighbours in another country, as app ids ('cn21', 'kr41'), for facts.
+            u['nbOther'] = sorted(tagname[m[0]] + m[1] for m in nbj[(tag, u['c'])] if m[0] != tag)
+    jt = [jade[n] for n in nodes if n[0] in 'pk']
+    print('Korea jade tones used:', {t: jt.count(t) for t in range(8)})
     for c in out_countries: del c['geom'], c['id']
 
     # 6. Labels and decoration. Everything outside Vietnam uses standard English names; the sea
@@ -749,7 +1006,7 @@ def main(world_atlas_dir, admin1_path, admin10_path, out_path=None):
         ('MONGOLIA', 103.5, 46.5), ('RUSSIA', 126.5, 52.3), ('RUSSIA', 96.0, 54.5), ('KAZAKHSTAN', 76.5, 47.2),
         ('KYRGYZSTAN', 74.8, 41.6), ('TAJIKISTAN', 71.0, 38.8), ('UZBEKISTAN', 64.5, 41.6), ('AFGHANISTAN', 66.0, 34.2),
         ('PAKISTAN', 69.8, 29.6), ('TURKMENISTAN', 59.6, 39.0), ('IRAN', 59.4, 33.2), ('NEPAL', 84.0, 28.3), ('BHUTAN', 90.4, 27.45), ('BANGLADESH', 89.6, 24.6),
-        ('SRI LANKA', 80.7, 7.8), ('NORTH KOREA', 126.9, 40.4), ('SOUTH KOREA', 128.0, 36.4), ('JAPAN', 133.6, 35.2, True),
+        ('SRI LANKA', 80.7, 7.8), ('NORTH KOREA', 126.9, 40.4, True), ('SOUTH KOREA', 128.0, 36.4, True), ('JAPAN', 133.6, 35.2, True),
     ]
     D['deco'] = {
         'countries': [dict({'t': t, 'at': P(lo, la)}, **({'big': True} if big else {})) for t, lo, la, *rest in labels for big in [bool(rest and rest[0])] if in_vis(lo, la)],
@@ -782,6 +1039,12 @@ def main(world_atlas_dir, admin1_path, admin10_path, out_path=None):
         'japan_snapshot': 'Japan’s 47 prefectures, numbered by their JIS codes and grouped in the eight regions',
         'japan_stats': 'Population from the 2020 Population Census of Japan, 1 October 2020, final figures (Statistics Bureau of Japan). Areas from the Geospatial Information Authority of Japan as at 1 April 2021 (Japan Statistical Yearbook 2022); Hokkaidō’s includes the southern Kuril Islands.',
         'japan_boundaries': 'Natural Earth 1:10m admin-1 (public domain), simplified; the Amami Islands returned from Okinawa to Kagoshima',
+        'kp_snapshot': 'North Korea’s 13 provincial-level units (9 provinces, 1 directly governed city, 3 special cities), numbered within four traditional regions',
+        'kp_stats': 'Population from the 2008 Population Census of the DPRK, 1 October 2008 (Central Bureau of Statistics with UNFPA), city and county figures regrouped to today’s units; 702,372 people in military camps are not allocated to provinces. Areas for 2018 from Statistics Korea, Major Statistical Indicators of North Korea 2019; none is published for Kaesong or for North Hwanghae without it.',
+        'kp_boundaries': 'OCHA ROAP / WFP county boundaries (2019) via geoBoundaries (CC BY 3.0 IGO), grouped into today’s units: Rason and Kaesong (with Jangphung) from their counties; simplified, and joined to South Korea, China and Russia',
+        'kr_snapshot': 'South Korea’s 16 first-level units since the Gwangju–South Jeolla merger of 1 July 2026, grouped in six regions',
+        'kr_stats': 'Population from the 2020 Population and Housing Census, 1 November 2020 (Statistics Korea), by the provinces of 2020; Jeonnam-Gwangju = Gwangju + South Jeolla. Areas from the Cadastral Statistics of the Ministry of Land, Infrastructure and Transport, as at 31 December 2024.',
+        'kr_boundaries': 'Statistics Korea SGIS administrative-dong boundaries, version of 1 October 2026, via vuski/admdongkor (CC BY 4.0; KOGL Type 1), dissolved into the 16 units and simplified; Dokdo is too small to draw',
         'proj': ALB, 'vn_area': vn_area, 'circle': [round(circle.x), round(circle.y), round(cr)], 'mist_km': MIST_KM,
         'country_bbox': [round(v) for v in country_box],
         'territory_bbox': [round(v) for v in tb],
@@ -805,6 +1068,7 @@ def main(world_atlas_dir, admin1_path, admin10_path, out_path=None):
           f'China {sum(len(u["d"]) for u in D["china"]["units"]):,} + outline {len(D["china"]["outline"]) + len(D["china"]["outline2"]):,}, '
           f'Japan {sum(len(u["d"]) for u in D["japan"]["units"]):,} + outline {len(D["japan"]["outline"]):,} '
           f'(all Japan {len(json.dumps(D["japan"], ensure_ascii=False, separators=(",", ":")).encode()):,} bytes), '
+          f'Korea {len(json.dumps([D["kp"], D["kr"]], ensure_ascii=False, separators=(",", ":")).encode()):,} bytes (North {len(json.dumps(D["kp"], ensure_ascii=False, separators=(",", ":")).encode()):,}, South {len(json.dumps(D["kr"], ensure_ascii=False, separators=(",", ":")).encode()):,}), '
           f'countries {sum(len(c["d"]) for c in out_countries):,} ({len(out_countries)}), borders {len(D["borders"]):,} ({len(border_lines)} lines), '
           f'cities {len(D["deco"]["capitals"])} -> {out}')
 

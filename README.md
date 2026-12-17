@@ -2,8 +2,8 @@
 
 A practice app for Vietnam's 63 provincial-level units, grouped and numbered as in the
 statistics table of the *Atlat Địa lí Việt Nam*, with China's 34 provincial-level units drawn
-north of them, named in Chinese with pinyin, and Japan's 47 prefectures named in Japanese with
-rōmaji. It is built for the iPhone: install it on the
+north of them, named in Chinese with pinyin, Japan's 47 prefectures named in Japanese with
+rōmaji, and the provinces and cities of North Korea (13) and South Korea (16) named in Hangul. It is built for the iPhone: install it on the
 Home Screen and it works offline, like a native app. It also runs on a laptop.
 Address: **https://johnbui765.github.io/MAP-LEARNING/**
 
@@ -67,20 +67,30 @@ Address: **https://johnbui765.github.io/MAP-LEARNING/**
   or kanji, with or without -ken, -fu or -to; the Japanese keyboard works. Tap a prefecture for
   its name in kanji, kana, rōmaji, Vietnamese (Hán-Việt) and English, its textbook handwriting
   (Klee One) form, capital, region, area and 2020 census population.
-- **The country you learn is in colour, the others in jade, every other country in grey.** The chips
-  at the end of the region row (or the Vietnam | 中国 | 日本 switch in Table, Practice and Progress)
-  change which country is learned: that one is in the Atlat colours, the others in eight tones of
+- **North and South Korea are the fourth and fifth countries**, learned separately. North Korea's
+  13 units (9 provinces, Pyongyang and the special cities of Nampho, Kaesong and Rason) are in four
+  traditional regions; South Korea's 16 (since Gwangju and South Jeolla merged on 1 July 2026) in
+  six. Names are typed in Hangul (with or without the ending, or the short form such as 경북),
+  Hanja, any common romanization (the North's own, McCune–Reischauer, Revised Romanization, older
+  spellings such as Pusan) or English. Tap a unit for its Hangul, Hanja, Hán-Việt reading,
+  romanizations, capital, region, area and census population (North 2008, South 2020).
+- **The country you learn is in colour, the others in jade, every other country in grey.** In Learn,
+  the country button pinned at the left of the region row opens a sheet of the five countries, and
+  the row then shows only that country's regions; tapping a unit of another country on the map also
+  switches to it. Table, Practice and Progress keep the Vietnam | 中国 | 日本 | 조선 | 한국 switch. The
+  country chosen is the one learned: that one is in the Atlat colours, the others in eight tones of
   jade. Region borders are drawn heavier for the country being learned.
 - **True size.** The map is drawn in an equal-area projection, so China is shown 29 times the size
   of Vietnam, as it is (a Mercator map makes it look about 41 times). Zoom out to see all of China.
 - **The map is a circle** that holds Vietnam, China and Japan, centred near 110.5°E 35.5°N with a
   radius of about 3,340 km. The countries inside it (Laos, Cambodia, Thailand, Myanmar, India,
-  Mongolia, Russia, Korea and others) are drawn as grey shapes with their capitals. Beyond its edge the
+  Mongolia, Russia and others) are drawn as grey shapes with their capitals. Beyond its edge the
   mist thickens and covers every pixel, at every zoom, painted by the graphics chip; zoomed right
   out, you see the whole circle. Hoàng Sa and Trường Sa are at their true positions.
 
 The app is in English; province names are in Vietnamese, China's names in Chinese with pinyin,
-and Japan's in Japanese with rōmaji (checked by `jp-check.js`; its tests: `node --test jp-check.test.mjs`).
+Japan's in Japanese with rōmaji (checked by `jp-check.js`; tests: `node --test jp-check.test.mjs`), and
+the Koreas' in Hangul (checked by `kr-check.js`; tests: `node --test kr-check.test.mjs`).
 Typed pinyin is checked by three files copied unchanged from Hanzi Drill (`pinyincheck.js`,
 `pinyin.js`, `extract.js`, which come from Hanzi Grid); to update them, copy them again.
 
@@ -131,22 +141,29 @@ prefectures at 1:10m). It also finds the map's circle, gives
 every province and unit its jade tone and checks China's and Japan's published areas against the drawn shapes:
 
 ```sh
-pip install shapely
+pip install shapely numpy
 npm pack world-atlas@2.0.2 && tar xzf world-atlas-2.0.2.tgz
 curl -LO https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_50m_admin_1_states_provinces.geojson
 curl -LO https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_admin_1_states_provinces.geojson
-python3 build_data.py package ne_50m_admin_1_states_provinces.geojson ne_10m_admin_1_states_provinces.geojson
+MAP_KR_DONG=dong.geojson MAP_KP_ADM1=PRK-ADM1.geojson MAP_KP_ADM2=PRK-ADM2.geojson \
+  python3 build_data.py package ne_50m_admin_1_states_provinces.geojson ne_10m_admin_1_states_provinces.geojson
 ```
+
+The three Korean inputs: South Korea's neighbourhood boundaries from the admdongkor collection
+(github.com/vuski/admdongkor, version 20261001), and North Korea's ADM1 and ADM2 from geoBoundaries
+(gbOpen PRK). The Korean part needs numpy and shapely 2.1 or later and takes about a minute.
 
 The Atlat table (regions, numbers, area, population) is written out in the script and checked
 against the table's region totals. China's table (names, pinyin, traditional spellings, capitals,
 areas, 2020 census) is `china_table.py`, which checks itself (`python3 china_table.py`): the 31 mainland figures add up
 to the census total, and every pinyin has one syllable per character. Japan's table is `japan_table.py`, which checks itself
-the same way (`python3 japan_table.py`): the 47 figures add up to the 2020 census total. `make_splash.py
+the same way (`python3 japan_table.py`): the 47 figures add up to the 2020 census total. The Koreas' table is `korea_table.py`
+(`python3 korea_table.py`), checked against the 2020 South and 2008 North census totals. `make_splash.py
 icon-1024.png` remakes the iPhone launch screens.
 
 The small Chinese fonts (`noto-sans-sc-*-subset.woff2`, `ukai-cn-subset.woff2`) and Japanese
-fonts (`noto-sans-jp-*-subset.woff2`, `klee-one-jp-subset.woff2`) are cut from the full fonts with
+fonts (`noto-sans-jp-*-subset.woff2`, `klee-one-jp-subset.woff2`) and Korean font
+(`noto-sans-kr-*-subset.woff2`) are cut from the full fonts with
 `make_fonts.py` (needs `pip install fonttools brotli`; its header says where the full fonts are;
 it replaces `make_cn_fonts.py`); `FONTS.txt` records what was changed, as the licences ask.
 
@@ -185,7 +202,16 @@ it replaces `make_cn_fonts.py`); `FONTS.txt` records what was changed, as the li
   Population: 2020 Population Census, 1 October 2020 (Statistics Bureau of Japan). Area:
   Geospatial Information Authority of Japan, as at 1 April 2021, as quoted in the Japan
   Statistical Yearbook. Codes: JIS X 0401. Rōmaji: Hepburn.
+- North Korea: boundaries from OCHA ROAP and WFP via geoBoundaries (CC BY 3.0 IGO), Rason and
+  Kaesong built from their counties. Population: 2008 Population Census (Central Bureau of
+  Statistics with UNFPA), regrouped to today's units. Area: Statistics Korea, 2018; North Hwanghae
+  and Kaesong have no separate published area.
+- South Korea: boundaries from Statistics Korea's dong boundaries via admdongkor (CC BY 4.0, KOGL
+  Type 1), with Gunwi in Daegu and Gwangju joined to South Jeolla. Population: 2020 Population and
+  Housing Census (Statistics Korea). Area: Ministry of Land, Infrastructure and Transport cadastral
+  statistics, 31 December 2024.
 - Typefaces: Be Vietnam Pro, SIL Open Font License 1.1 (see `OFL.txt`); for Chinese, cut-down
   copies of Noto Sans SC (SIL Open Font License, `OFL-notosanssc.txt`) and AR PL UKai CN
   (Arphic Public License, `LICENSE-ukai.txt`); for Japanese, cut-down copies of Noto Sans JP
-(`OFL-notosansjp.txt`) and Klee One (`OFL-kleeone.txt`), both SIL Open Font License; see `FONTS.txt`.
+(`OFL-notosansjp.txt`) and Klee One (`OFL-kleeone.txt`), both SIL Open Font License; for Korean, Noto Sans KR (`OFL-notosanskr.txt`, SIL Open Font
+License); see `FONTS.txt`.

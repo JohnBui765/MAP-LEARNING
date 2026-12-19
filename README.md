@@ -3,8 +3,9 @@
 A practice app for Vietnam's 63 provincial-level units, grouped and numbered as in the
 statistics table of the *Atlat Địa lí Việt Nam*, with China's 34 provincial-level units drawn
 north of them, named in Chinese with pinyin, Japan's 47 prefectures named in Japanese with
-rōmaji, the provinces and cities of North Korea (13) and South Korea (16) named in Hangul, and Russia's
-83 federal subjects named in Russian and English. It is built for the iPhone: install it on the
+rōmaji, the provinces and cities of North Korea (13) and South Korea (16) named in Hangul, Russia's
+83 federal subjects named in Russian and English, and the 50 states of the United States with
+Washington, D.C., on a second true-size map. A World globe shows how far apart they all are. It is built for the iPhone: install it on the
 Home Screen and it works offline, like a native app. It also runs on a laptop.
 Address: **https://johnbui765.github.io/MAP-LEARNING/**
 
@@ -173,6 +174,34 @@ fonts (`noto-sans-jp-*-subset.woff2`, `klee-one-jp-subset.woff2`) and Korean fon
 (`noto-sans-kr-*-subset.woff2`) are cut from the full fonts with
 `make_fonts.py` (needs `pip install fonttools brotli`; its header says where the full fonts are;
 it replaces `make_cn_fonts.py`); `FONTS.txt` records what was changed, as the licences ask.
+
+## The United States frame and the globe
+
+### What is drawn
+- **D.us**: the 50 states and the District of Columbia (51 units, codes `us` + FIPS, e.g. `us06` California), grouped in the nine Census Bureau divisions and numbered by division, then alphabetically. It is a second flat map in the same world units and the same scale as the Asian map (R = 10301.667 units per Earth radius, about 0.618 km per unit), so a state and a Vietnamese province can be compared honestly.
+- Its own Albers equal-area conic: lon0 100°W, lat0 45°N, standard parallels 29.8°N and 67.2°N, then moved by dx = 24200, dy = -4800 world units. These parallels are the minimax choice from Hawaii's Big Island (18.9°N) to Point Barrow (71.4°N). The worst angular distortion is 6.3°, and linear scale stays within 0.947–1.056. Alaska and Hawaii are in their true places at the true scale, with no insets. The Aleutians beyond 180° stay joined because longitudes are normalised relative to lon0, using the same rule as the Asian `dlon`.
+- The frame's circle is (21619, -5519), radius 7278 units (4,501 km). Its extent is [13273, -13865, 16691, 16691], 4,486 units (2,774 km) east of the Asian extent, with no overlap.
+- Lakes of at least 300 km² (Natural Earth 1:10m lakes) are cut out of the states and of the grey countries. Without this, Natural Earth's admin-1 polygons include the states' shares of the Great Lakes: Michigan was +70% against its Census land area.
+- Grey neighbours inside the circle: Canada, Mexico, Russia (Chukotka), Greenland, Cuba, the Bahamas, Central America to Nicaragua, Jamaica, the Cayman Islands, Bermuda, and Saint Pierre and Miquelon. They are cut along the drawn US edge. Their land borders, national capitals and labels are drawn too.
+- **D.globe**: every country of Natural Earth 1:50m (241) in plain lon/lat, for the spinning globe. Each ring is a delta-coded integer list at q = 100 per degree. Rings are unwrapped, so that no step exceeds 180°, and densified, so that no step exceeds 2°. Fill with even-odd. Crimea and Sevastopol are drawn with Ukraine, as in the flat map. Hong Kong, Macau and Taiwan carry id `cn`, as China's units do in the app. The data also has 207 cities: the national capitals, plus a few big cities of the learnable countries.
+
+### Sources and licences
+- Natural Earth 1:10m admin-1 states and provinces, 1:10m lakes, and 1:10m/1:50m admin-0 countries (world-atlas 2.0.2). All are public domain.
+- 2020 Census resident population: U.S. Census Bureau, 2020 Census Apportionment Results, 26 April 2021. It was read from the Maryland Department of Planning's copy of Table 2 because census.gov files could not be downloaded here. The 51 sum to 331,449,281.
+- Areas: U.S. Census Bureau, State Area Measurements and Internal Point Coordinates (2010), read on census.gov. Total area sums to 9,833,519 km² against the published 9,833,517 km², and land to 9,147,594 against 9,147,593. The difference comes from state-by-state rounding of the km² figures. `us.area` is the published total.
+
+### Rebuild
+```
+curl -LO https://raw.githubusercontent.com/nvkelso/natural-earth-vector/master/geojson/ne_10m_lakes.geojson   # next to the admin-1 file, or set MAP_LAKES
+python3 build_us.py path/to/ne_10m_admin_1_states_provinces.geojson path/to/world-atlas/package path/to/index.html
+```
+The script writes only the keys `us` and `globe` into the vn-data JSON. It checks that every other key, and the HTML around the data, stays byte-identical. It needs `build_data.py`, `us_table.py`, `vietnam63-base.json` and the other table files next to it, plus shapely 2.1+ and numpy.
+
+### Unverified
+- The positions of the capitals come from general reference knowledge (about 0.01°). Only their falling inside the drawn state is checked. The same goes for the largest cities and the admission years and order.
+- The Vietnamese names are: A-la-xca (Alaska) and Ha-oai (Hawaii), the school-geography forms; Nữu Ước (New York) and Hoa Thịnh Đốn (DC), the old Sino-Vietnamese names. Hạ Uy Di is accepted as an answer for Hawaii. The Vietnamese division names are my own renderings.
+- The globe's capital positions are from general reference knowledge (about 0.05°).
+- Drawn areas are 3–7% over the Census land areas for 12 units, because Natural Earth draws small lakes, rivers, bays and marshes as land (worst: Louisiana +6.7%, where Lake Pontchartrain is missing from Natural Earth's lakes). build_us.py prints the cause for each.
 
 ## Sources and licences
 

@@ -6,7 +6,8 @@ north of them, named in Chinese with pinyin, Japan's 47 prefectures named in Jap
 rōmaji, the provinces and cities of North Korea (13) and South Korea (16) named in Hangul, Russia's
 83 federal subjects named in Russian and English, and the 50 states of the United States with
 Washington, D.C., on a second true-size map, and the United Kingdom's 93 counties and the Republic of
-Ireland's 26 counties, with their pronunciation in IPA, on a third. A World globe shows how far apart they all are. It is built for the iPhone: install it on the
+Ireland's 26 counties, with their pronunciation in IPA, on a third, and Singapore's 55 planning areas,
+named in English and Chinese with pinyin, on a fourth. A World globe shows how far apart they all are. It is built for the iPhone: install it on the
 Home Screen and it works offline, like a native app. It also runs on a laptop.
 Address: **https://johnbui765.github.io/MAP-LEARNING/**
 
@@ -264,6 +265,33 @@ build_ie.py writes the key `ie`, takes the grey Ireland and Dublin's dot out of 
 - County towns, largest towns and their dot positions are from general reference knowledge (doubtful: Westmeath's largest town, Athlone or Mullingar; Carrick-on-Shannon and Lifford sit on county or national borders).
 - IPA is written from general knowledge, in the same British-style notation as the UK's.
 - Irish names are the usual logainm.ie forms, written from knowledge; logainm.ie could not be reached to check them.
+
+## The Singapore frame
+
+### What is drawn
+- **D.sg**: Singapore's 55 planning areas (URA Master Plan 2019; codes `sg` + URA's two letters, e.g. `sgAM` Ang Mo Kio), in five ribbon groups, the regions: Central (22), East (6), North (8), North-East (7), West (12). Numbered by region, then alphabetically. Each has its English name, IPA, the Chinese name used in Singapore (`zh`, simplified) with pinyin (`py`), residents (June 2026, `pop`, `null` where none are counted), URA's area, where the name comes from (`origin`, where it explains it), a note for the 17 areas with no residents counted or fewer than 1,000, and neighbours (`nb`). The North-Eastern Islands have no land neighbour.
+- A fourth flat map, south of the Asian one (dx 0, dy 6600): Albers equal-area, lon0 103.82°E, lat0 1.35°N, parallels 1.21°N and 1.42°N (worst shape error 0.0003°), same R and units as the other frames. Circle 42.7 km around Singapore, mist 18 km; grey Malaysia (Johor) and Indonesia (Riau Islands) from Natural Earth 1:10m, kept 150 m off Singapore's coast so the Strait of Johor shows.
+- Paths keep two decimals (hundredths of a unit, about 6 m), because Singapore is only about 80 units wide; `parseRings` in index.html reads every number in whole hundredths, so whole-number paths of the other countries read exactly as before and shared vertices still match. Simplified as one coverage at 0.03 units (about 19 m); islands under 0.02 km² are not drawn (24 dropped).
+- The frame entry has `rb: 9` (a sharper backdrop) and `fu: 0.4` (a finer no-WebGL fog picture), because its window is only 229 units wide.
+- Areas (`area`) are URA's own (`area_km2` in the source), 784.9 km² of land in all. Measured on the app's sphere they come out 0.4–0.5% larger: near the equator a sphere of the authalic radius overstates areas by about that much, and every frame of the app uses the sphere. `areaMap` is the drawn area.
+- The globe: Singapore and its city carry id `sg`. The grey Singapore and its capital dot in the Asian frame are left as they were.
+- Typing: `sg-check.js` (English name with or without spaces, Bt/Sg short forms, Chinese in simplified or traditional characters, pinyin with or without tones; Jurong, Marina and Bukit alone ask which; notes for Sentosa, Pulau Ubin, Chinatown and others). Tests: `node --test sg-check.test.mjs`, needs python3 and `sg_table.py`.
+- The two Noto Sans SC files were cut again (make_fonts.py `--sc-only`) to hold Singapore's 84 extra characters (211 in all); the source font is google/fonts `ofl/notosanssc/NotoSansSC[wght].ttf`. The KaiTi file is unchanged.
+
+### Sources and licences
+- Boundaries: URA, *Master Plan 2019 Planning Area Boundary (No Sea)*, data.gov.sg dataset d_4765db0e87b9c86336792efe8a1f7a66, Singapore Open Data Licence 1.0. data.gov.sg could not be reached, so the files were read from github.com/joshuaadela/singapore-json-maps (`latest/geojson/regions/hires/`, all vertices kept, built 29 November 2026 from that dataset; its manifest records the source file's SHA-256 f23856251b467089…). The boundaries are indicative only.
+- Residents: SingStat, *Singapore Residents by Planning Area / Subzone, Age Group, Sex and Floor Area of Residence, June 2026*, read from Wikipedia's "Planning areas of Singapore" table that cites it (singstat.gov.sg could not be reached); 4,231,550 in all. Chinese names from the same table.
+
+### Rebuild
+```
+# planningareas-region-{CR,ER,NR,NER,WR}.1.json from the GitHub copy above (or the data.gov.sg GeoJSON split by region) -> SRC/
+python3 build_sg.py SRC node_modules/world-atlas path/to/index.html   # after the other builds
+python3 patch_sg.py path/to/index.html                                 # once, on an index.html without Singapore's code
+```
+
+### Unverified
+- Populations were read from a copy of SingStat's table, not from SingStat; the boundaries from a copy of URA's file, not from data.gov.sg.
+- IPA (an approximate British-style reading of how Singaporeans say the names), the origins of the names, the pinyin and the notes on what is in the low-population areas are from general reference knowledge.
 
 ## Sources and licences
 

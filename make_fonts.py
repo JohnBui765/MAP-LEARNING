@@ -1,7 +1,8 @@
 #!/usr/bin/env python3
 """Make the small fonts the app uses for China's, Japan's, Korea's and Russia's names (dev only; the app ships the result).
 
-    python3 make_fonts.py --noto-sc path/NotoSansSC[wght].ttf --ukai path/ukai.ttc        (China)
+    python3 make_fonts.py --noto-sc path/NotoSansSC[wght].ttf --ukai path/ukai.ttc        (China and Singapore)
+    python3 make_fonts.py --noto-sc path/NotoSansSC[wght].ttf --sc-only                  (only the print-style files)
     python3 make_fonts.py --noto-jp path/NotoSansJP[wght].ttf --klee path/KleeOne-Regular.ttf  (Japan)
     python3 make_fonts.py --noto-kr path/NotoSansKR[wght].ttf                                (Korea)
     python3 make_fonts.py --noto-ru path/to/@fontsource/noto-sans/package                    (Russia)
@@ -134,11 +135,27 @@ def noto_weights(path, label, chars, latin_extra, what, licence, out_dir, stem, 
     return made
 
 
+def sc_chars():
+    """The print-style Chinese font holds China's characters and Singapore's (sg_table.py)."""
+    import china_table, sg_table
+    cn = china_table.all_characters()
+    return list(cn) + [ch for ch in sg_table.all_characters() if ch not in cn]
+
+
+def build_sc(noto_path, out_dir):
+    """Only the two Noto Sans SC weights (China + Singapore); the KaiTi file is left as it is."""
+    hanzi = sc_chars()
+    what = f'{len(hanzi)} Chinese characters (China’s provinces, capitals and abbreviations, and Singapore’s planning areas)'
+    made = noto_weights(noto_path, 'Noto Sans SC', hanzi, 'pinyin', what, 'OFL-notosanssc.txt', out_dir, 'noto-sans-sc')
+    print(f'{len(hanzi)} Chinese characters in the print style')
+    return made
+
+
 def build_cn(noto_path, ukai_path, out_dir):
     import china_table
     hanzi = china_table.all_characters()
     what = f'{len(hanzi)} Chinese characters (China’s provinces, capitals and abbreviations)'
-    made = noto_weights(noto_path, 'Noto Sans SC', hanzi, 'pinyin', what, 'OFL-notosanssc.txt', out_dir, 'noto-sans-sc')
+    made = build_sc(noto_path, out_dir)
     kai = TTCollection(ukai_path).fonts[0]       # face 0 is "AR PL UKai CN"
     have = {chr(cp) for cp in kai.getBestCmap()}
     missing = [ch for ch in hanzi if ch not in have]
@@ -286,7 +303,7 @@ def write_notice(out_dir, made):
             '(handwriting) style of AR PL UKai CN, the font Hanzi Grid prints its practice sheets with, and each',
             'Japanese name in Klee One, a textbook (kyōkasho-tai) handwriting style.',
             'All are MODIFIED (cut-down) copies, made by make_fonts.py (earlier make_cn_fonts.py) from the full',
-            'fonts: the Chinese ones kept in the Hanzi Grid repository (CHINESE-HANDWRITING-PRACTICE-1/fonts/source/),',
+            'fonts: the KaiTi one kept in the Hanzi Grid repository (CHINESE-HANDWRITING-PRACTICE-1/fonts/source/), Noto Sans SC from github.com/google/fonts (ofl/notosanssc),',
             'the Japanese and Korean ones from github.com/google/fonts (ofl/notosansjp, ofl/kleeone, ofl/notosanskr).',
             'The same notice is written into each file’s "Description" name record.', '']
     for name in ORDER + sorted(set(entries) - set(ORDER)):
@@ -309,6 +326,7 @@ def write_notice(out_dir, made):
 def main():
     ap = argparse.ArgumentParser(description=__doc__, formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument('--noto-sc'); ap.add_argument('--ukai')
+    ap.add_argument('--sc-only', action='store_true', help='with --noto-sc and no --ukai: rebuild only the two Noto Sans SC files')
     ap.add_argument('--noto-jp'); ap.add_argument('--klee'); ap.add_argument('--noto-kr')
     ap.add_argument('--noto-ru', help='the unpacked @fontsource/noto-sans package folder (the one holding files/)')
     ap.add_argument('--jp-chars-fixture', action='store_true',
@@ -317,11 +335,11 @@ def main():
                     help='take Korea’s characters from the kr-check.test.mjs fixture (provisional, before korea_table.py)')
     ap.add_argument('--out', default=str(ROOT), help='folder to write into (default: next to this script)')
     a = ap.parse_args()
-    if bool(a.noto_sc) != bool(a.ukai) or bool(a.noto_jp) != bool(a.klee) or not (a.noto_sc or a.noto_jp or a.noto_kr or a.noto_ru):
+    if (bool(a.noto_sc) != bool(a.ukai) and not (a.sc_only and a.noto_sc)) or bool(a.noto_jp) != bool(a.klee) or not (a.noto_sc or a.noto_jp or a.noto_kr or a.noto_ru):
         sys.exit('Give --noto-sc with --ukai, and/or --noto-jp with --klee, and/or --noto-kr, and/or --noto-ru.')
     out = Path(a.out); out.mkdir(parents=True, exist_ok=True)
     made = []
-    if a.noto_sc: made += build_cn(a.noto_sc, a.ukai, out)
+    if a.noto_sc: made += build_sc(a.noto_sc, out) if a.sc_only and not a.ukai else build_cn(a.noto_sc, a.ukai, out)
     if a.noto_jp: made += build_jp(a.noto_jp, a.klee, out, a.jp_chars_fixture)
     if a.noto_kr: made += build_kr(a.noto_kr, out, a.kr_chars_fixture)
     if a.noto_ru: made += build_ru(a.noto_ru, out)

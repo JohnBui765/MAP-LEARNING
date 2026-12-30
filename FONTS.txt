@@ -8,15 +8,15 @@ Hanja (North and South), and the two Noto Sans RU files for Russian (Cyrillic). 
 (handwriting) style of AR PL UKai CN, the font Hanzi Grid prints its practice sheets with, and each
 Japanese name in Klee One, a textbook (kyōkasho-tai) handwriting style.
 All are MODIFIED (cut-down) copies, made by make_fonts.py (earlier make_cn_fonts.py) from the full
-fonts: the Chinese ones kept in the Hanzi Grid repository (CHINESE-HANDWRITING-PRACTICE-1/fonts/source/),
+fonts: the KaiTi one kept in the Hanzi Grid repository (CHINESE-HANDWRITING-PRACTICE-1/fonts/source/), Noto Sans SC from github.com/google/fonts (ofl/notosanssc),
 the Japanese and Korean ones from github.com/google/fonts (ofl/notosansjp, ofl/kleeone, ofl/notosanskr).
 The same notice is written into each file’s "Description" name record.
 
 noto-sans-sc-400-subset.woff2
-  Modified version of Noto Sans SC for Map Learning: the Regular (400) weight of the variable font, reduced on 2026-11-15 with fontTools to 127 Chinese characters (China’s provinces, capitals and abbreviations) plus Latin, pinyin and punctuation; hinting removed; saved as WOFF2. Licensed under the SIL Open Font License 1.1 (see OFL-notosanssc.txt).
+  Modified version of Noto Sans SC for Map Learning: the Regular (400) weight of the variable font, reduced on 2026-12-30 with fontTools to 211 Chinese characters (China’s provinces, capitals and abbreviations, and Singapore’s planning areas) plus Latin, pinyin and punctuation; hinting removed; saved as WOFF2. Licensed under the SIL Open Font License 1.1 (see OFL-notosanssc.txt).
 
 noto-sans-sc-600-subset.woff2
-  Modified version of Noto Sans SC for Map Learning: the SemiBold (600) weight of the variable font, reduced on 2026-11-15 with fontTools to 127 Chinese characters (China’s provinces, capitals and abbreviations) plus Latin, pinyin and punctuation; hinting removed; saved as WOFF2. Licensed under the SIL Open Font License 1.1 (see OFL-notosanssc.txt).
+  Modified version of Noto Sans SC for Map Learning: the SemiBold (600) weight of the variable font, reduced on 2026-12-30 with fontTools to 211 Chinese characters (China’s provinces, capitals and abbreviations, and Singapore’s planning areas) plus Latin, pinyin and punctuation; hinting removed; saved as WOFF2. Licensed under the SIL Open Font License 1.1 (see OFL-notosanssc.txt).
 
 ukai-cn-subset.woff2
   Modified version of AR PL UKai CN for Map Learning: reduced on 2026-11-15 with fontTools to 127 Chinese characters (China’s provinces, capitals and abbreviations); hinting removed; saved as WOFF2. Licensed under the Arphic Public License (see LICENSE-ukai.txt).

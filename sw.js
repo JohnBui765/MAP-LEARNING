@@ -2,7 +2,7 @@
 // All the owner's apps share one origin (johnbui765.github.io), so this worker only ever opens or
 // deletes caches whose names start with PREFIX, and looks files up in its own cache only.
 const PREFIX = 'map-learning-';
-const VERSION = PREFIX + 'v16';
+const VERSION = PREFIX + 'v17';
 const ASSETS = [
   "./",
   "./index.html",
@@ -39,6 +39,7 @@ const ASSETS = [
   "./us-check.js",
   "./uk-check.js",
   "./ie-check.js",
+  "./sg-check.js",
   "./globe.js",
   "./globe-d3.js"
 ];

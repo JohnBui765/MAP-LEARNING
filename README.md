@@ -140,7 +140,7 @@ progress, and the old backup files are accepted.
 
 ## After editing any file
 
-Change `VERSION` at the top of `sw.js` (for example to `PREFIX + 'v17'`). Otherwise installed
+Change `VERSION` at the top of `sw.js` (for example to `PREFIX + 'v19'`). Otherwise installed
 copies keep showing the cached version.
 
 ## Rebuilding the map data
@@ -270,9 +270,11 @@ build_ie.py writes the key `ie`, takes the grey Ireland and Dublin's dot out of 
 
 ### What is drawn
 - **D.sg**: Singapore's 55 planning areas (URA Master Plan 2019; codes `sg` + URA's two letters, e.g. `sgAM` Ang Mo Kio), in five ribbon groups, the regions: Central (22), East (6), North (8), North-East (7), West (12). Numbered by region, then alphabetically. Each has its English name, IPA, the Chinese name used in Singapore (`zh`, simplified) with pinyin (`py`), residents (June 2026, `pop`, `null` where none are counted), URA's area, where the name comes from (`origin`, where it explains it), a note for the 17 areas with no residents counted or fewer than 1,000, and neighbours (`nb`). The North-Eastern Islands have no land neighbour.
-- A fourth flat map, south of the Asian one (dx 0, dy 6600): Albers equal-area, lon0 103.82°E, lat0 1.35°N, parallels 1.21°N and 1.42°N (worst shape error 0.0003°), same R and units as the other frames. Circle 42.7 km around Singapore, mist 18 km; grey Malaysia (Johor) and Indonesia (Riau Islands) from Natural Earth 1:10m, kept 150 m off Singapore's coast so the Strait of Johor shows.
+- A fourth flat map, south of the Asian one (dx 0, dy 9100): Southeast Asia around Singapore. Albers equal-area, lon0 103.82°E, lat0 1.35°N, parallels 0° and 3°N, same R and units as the other frames: worst shape error 0.04° over Singapore and 1.9° inside the clear circle. Circle 1,000 km around Singapore (from Johor to Cà Mau, Sumatra, west Borneo and Jakarta), mist 600 km as on the other frames; extent [-2680, 6422, 5369, 5369], 2,011 units below the Asian extent.
+- Grey neighbours from Natural Earth 1:10m (Indonesia, Malaysia, Việt Nam, Cambodia, Laos, Thailand, Brunei, Myanmar, the Philippines and the Spratly Islands), with their land borders (`borders`). Within 300 km of Singapore (Johor, the Riau Islands, the coast of Sumatra) the land is OpenStreetMap's land polygons instead (v19, `land_source: osm-land-polygons`): simplified at 0.15 units (about 90 m) within 110 km and kept 150 m off Singapore's coast so the Strait of Johor shows, and at 1 unit (about 620 m) from 110 to 300 km. Each piece of OSM land goes to the Natural Earth country it overlaps most (pieces that fall to Singapore are dropped, since URA draws Singapore). Beyond 300 km, Natural Earth simplified at 3 units (about 1.9 km), as on the UK frame; the two overlap by about 1 km at the 300 km circle, so no seam shows.
+- `deco`: plain country names (the faint big kind shows only below zoom 0.1, which this frame never reaches), 24 capital and town dots (positions from reference coordinates), island and sea names (East Sea, as on the Asian map), the Equator, and a 2° grid. Singapore's own islands and straits carry `min: 1.2`: they are named only from 1.2 pixels per unit, so they don't crowd the region zoomed out.
+- Links between frames (`FRAME_LINKS` in index.html): in Learn, tapping Việt Nam on this map opens the Vietnam map, and tapping Singapore on the Asian map opens this one.
 - Paths keep two decimals (hundredths of a unit, about 6 m), because Singapore is only about 80 units wide; `parseRings` in index.html reads every number in whole hundredths, so whole-number paths of the other countries read exactly as before and shared vertices still match. Simplified as one coverage at 0.03 units (about 19 m); islands under 0.02 km² are not drawn (24 dropped).
-- The frame entry has `rb: 9` (a sharper backdrop) and `fu: 0.4` (a finer no-WebGL fog picture), because its window is only 229 units wide.
 - Areas (`area`) are URA's own (`area_km2` in the source), 784.9 km² of land in all. Measured on the app's sphere they come out 0.4–0.5% larger: near the equator a sphere of the authalic radius overstates areas by about that much, and every frame of the app uses the sphere. `areaMap` is the drawn area.
 - The globe: Singapore and its city carry id `sg`. The grey Singapore and its capital dot in the Asian frame are left as they were.
 - Typing: `sg-check.js` (English name with or without spaces, Bt/Sg short forms, Chinese in simplified or traditional characters, pinyin with or without tones; Jurong, Marina and Bukit alone ask which; notes for Sentosa, Pulau Ubin, Chinatown and others). Tests: `node --test sg-check.test.mjs`, needs python3 and `sg_table.py`.
@@ -280,21 +282,28 @@ build_ie.py writes the key `ie`, takes the grey Ireland and Dublin's dot out of 
 
 ### Sources and licences
 - Boundaries: URA, *Master Plan 2019 Planning Area Boundary (No Sea)*, data.gov.sg dataset d_4765db0e87b9c86336792efe8a1f7a66, Singapore Open Data Licence 1.0. data.gov.sg could not be reached, so the files were read from github.com/joshuaadela/singapore-json-maps (`latest/geojson/regions/hires/`, all vertices kept, built 29 November 2026 from that dataset; its manifest records the source file's SHA-256 f23856251b467089…). The boundaries are indicative only.
+- Land around Singapore: © OpenStreetMap contributors, available under the Open Database License (ODbL 1.0, https://www.openstreetmap.org/copyright), from OpenStreetMap's land polygons as processed by osmdata.openstreetmap.de (split, EPSG:4326, data of 30 December 2026). The clipped extract in `src-sg/osm/` is a derived database under the same licence.
 - Residents: SingStat, *Singapore Residents by Planning Area / Subzone, Age Group, Sex and Floor Area of Residence, June 2026*, read from Wikipedia's "Planning areas of Singapore" table that cites it (singstat.gov.sg could not be reached); 4,231,550 in all. Chinese names from the same table.
 
 ### Rebuild
 ```
 # planningareas-region-{CR,ER,NR,NER,WR}.1.json from the GitHub copy above (or the data.gov.sg GeoJSON split by region) -> SRC/
-python3 build_sg.py SRC node_modules/world-atlas path/to/index.html   # after the other builds
+# OSM land near Singapore: src-sg/osm/sg-region-land.geojson, clipped to 100.8–106.9°E, 2.0°S–4.7°N from
+# https://osmdata.openstreetmap.de/download/land-polygons-split-4326.zip (data 2026-12-30T13:00Z)
+python3 build_sg.py SRC node_modules/world-atlas path/to/index.html src-sg/osm/sg-region-land.geojson   # after the other builds
 python3 patch_sg.py path/to/index.html                                 # once, on an index.html without Singapore's code
+python3 patch_sg2.py path/to/index.html                                # once, after patch_sg.py: the regional frame (v18)
+python3 patch_sg3.py path/to/index.html                                # once, after patch_sg2.py: help text for the OSM land (v19)
 ```
 
 ### Unverified
 - Populations were read from a copy of SingStat's table, not from SingStat; the boundaries from a copy of URA's file, not from data.gov.sg.
+- The town and capital positions around Singapore are from reference coordinates, not a survey file. Which country each piece of OpenStreetMap land near Singapore belongs to is taken from Natural Earth (no land border is near, so this only matters for small islands in the straits).
 - IPA (an approximate British-style reading of how Singaporeans say the names), the origins of the names, the pinyin and the notes on what is in the low-population areas are from general reference knowledge.
 
 ## Sources and licences
 
+- Map data around Singapore © OpenStreetMap contributors, ODbL 1.0 (https://www.openstreetmap.org/copyright); see “The Singapore frame” above.
 - Boundaries: district boundaries from OCHA ROAP and the Government of Viet Nam (2020),
   licensed CC BY 3.0 IGO, obtained through geoBoundaries (www.geoboundaries.org,
   William & Mary geoLab). Districts were merged into the 63 provinces and simplified
